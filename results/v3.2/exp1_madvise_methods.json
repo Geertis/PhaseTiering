@@ -1,0 +1,54 @@
+{
+  "M1": {
+    "method": "M1_process_madvise_POPULATE_READ_then_PAGEOUT",
+    "ptes_after_populate": {
+      "total_pages": 32768,
+      "vmm_pte_present": 32768
+    },
+    "pop_res": {
+      "advice": 22,
+      "advised_mib": 0.0,
+      "elapsed_s": 0.0001,
+      "errs": [
+        [
+          22,
+          "Invalid argument"
+        ]
+      ]
+    },
+    "pageout_res": {
+      "advice": 21,
+      "advised_mib": 128.0,
+      "elapsed_s": 0.2417,
+      "errs": []
+    },
+    "evict_dram_drop_mib": 101.63,
+    "evict_zswpout": 32768,
+    "touch_hot_dt": 0.005,
+    "touch_hot_zswpin": 0,
+    "touch_cold_dt": 0.1759,
+    "touch_cold_zswpin": 32768
+  },
+  "M2": {
+    "method": "M2_posix_fadvise_DONTNEED_then_reclaim_128M",
+    "fadv_mib": 128.0,
+    "fadv_dt": 0.0,
+    "evict_dram_drop_mib": 96.77,
+    "evict_zswpout": 28870,
+    "touch_hot_dt": 0.0126,
+    "touch_hot_zswpin": 2663,
+    "touch_cold_dt": 0.0139,
+    "touch_cold_zswpin": 0
+  },
+  "M3": {
+    "method": "M3_host_mmap_map_files_2x_MADV_PAGEOUT",
+    "m3_dt": 0.0047,
+    "errs": [],
+    "evict_dram_drop_mib": 0.0,
+    "evict_zswpout": 0,
+    "touch_hot_dt": 0.0048,
+    "touch_hot_zswpin": 0,
+    "touch_cold_dt": 0.0043,
+    "touch_cold_zswpin": 0
+  }
+}

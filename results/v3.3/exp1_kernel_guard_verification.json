@@ -1,0 +1,677 @@
+{
+  "host_kernel": "6.10.0-demeterhost",
+  "host_thp_global": "[always] madvise never",
+  "m1_no_swap_control": {
+    "name": "m1a-noswap",
+    "max_mib": 1024,
+    "high_mib": null,
+    "swap_max": "0",
+    "zswap_mib": 0,
+    "disable_thp": false,
+    "vmm_thp_enabled_proc_status": "1",
+    "vmm_alive_after": false,
+    "vmm_returncode": -9,
+    "ssh_rc": -9,
+    "burst": null,
+    "guest_oom_kill": -1,
+    "before": {
+      "cur_mib": 370.82,
+      "peak_mib": 371.08,
+      "swap_cur_mib": 0.0,
+      "swap_peak_mib": 0.0,
+      "zswap_cur_mib": 0.0,
+      "kernel_mib": 4.85,
+      "slab_mib": 1.53,
+      "pagetables_mib": 0.82,
+      "shmem_mib": 350.37,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 0,
+      "zswpin": 0,
+      "zswpwb": 0,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 0.0
+        },
+        "full": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 0.0
+        }
+      }
+    },
+    "after": {
+      "cur_mib": 1.48,
+      "peak_mib": 1024.0,
+      "swap_cur_mib": 0.0,
+      "swap_peak_mib": 0.0,
+      "zswap_cur_mib": 0.0,
+      "kernel_mib": 1.27,
+      "slab_mib": 0.07,
+      "pagetables_mib": 0.0,
+      "shmem_mib": 0.0,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 0,
+      "zswpin": 0,
+      "zswpwb": 0,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 0,
+        "max": 80,
+        "oom": 2,
+        "oom_kill": 2,
+        "oom_group_kill": 1
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 2113.0
+        },
+        "full": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 2009.0
+        }
+      }
+    },
+    "overshoot_above_high_mib": null
+  },
+  "m1_high_thp_default": {
+    "name": "m1b-high-thp-on",
+    "max_mib": 1024,
+    "high_mib": 768,
+    "swap_max": "max",
+    "zswap_mib": 256,
+    "disable_thp": false,
+    "vmm_thp_enabled_proc_status": "1",
+    "vmm_alive_after": true,
+    "vmm_returncode": null,
+    "ssh_rc": 0,
+    "burst": {
+      "mib": 1536,
+      "threads": 2,
+      "alloc_s": 7.5565,
+      "total_s": 8.8162,
+      "bw_mibs": 203.3,
+      "chk": 0,
+      "verify": 0
+    },
+    "guest_oom_kill": 0,
+    "before": {
+      "cur_mib": 158.01,
+      "peak_mib": 372.57,
+      "swap_cur_mib": 239.37,
+      "swap_peak_mib": 245.12,
+      "zswap_cur_mib": 38.66,
+      "kernel_mib": 43.23,
+      "slab_mib": 1.25,
+      "pagetables_mib": 0.81,
+      "shmem_mib": 113.84,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 61506,
+      "zswpin": 1676,
+      "zswpwb": 0,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 2669.0
+        },
+        "full": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 2669.0
+        }
+      }
+    },
+    "after": {
+      "cur_mib": 768.06,
+      "peak_mib": 768.8,
+      "swap_cur_mib": 1359.3,
+      "swap_peak_mib": 1364.16,
+      "zswap_cur_mib": 260.39,
+      "kernel_mib": 274.55,
+      "slab_mib": 4.82,
+      "pagetables_mib": 3.74,
+      "shmem_mib": 486.69,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 409069,
+      "zswpin": 48583,
+      "zswpwb": 193045,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 6336,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "psi": {
+        "some": {
+          "avg10": 35.16,
+          "avg60": 8.46,
+          "avg300": 1.85,
+          "total": 5611133.0
+        },
+        "full": {
+          "avg10": 35.06,
+          "avg60": 8.43,
+          "avg300": 1.85,
+          "total": 5591043.0
+        }
+      }
+    },
+    "overshoot_above_high_mib": 0.8
+  },
+  "m1_high_thp_disabled": {
+    "name": "m1c-high-thp-off",
+    "max_mib": 1024,
+    "high_mib": 768,
+    "swap_max": "max",
+    "zswap_mib": 256,
+    "disable_thp": true,
+    "vmm_thp_enabled_proc_status": "0",
+    "vmm_alive_after": true,
+    "vmm_returncode": null,
+    "ssh_rc": 0,
+    "burst": {
+      "mib": 1536,
+      "threads": 2,
+      "alloc_s": 7.7848,
+      "total_s": 9.0223,
+      "bw_mibs": 197.3,
+      "chk": 0,
+      "verify": 0
+    },
+    "guest_oom_kill": 0,
+    "before": {
+      "cur_mib": 160.41,
+      "peak_mib": 368.81,
+      "swap_cur_mib": 228.05,
+      "swap_peak_mib": 244.8,
+      "zswap_cur_mib": 37.41,
+      "kernel_mib": 42.1,
+      "slab_mib": 1.24,
+      "pagetables_mib": 0.8,
+      "shmem_mib": 116.49,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 61482,
+      "zswpin": 4627,
+      "zswpwb": 0,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 1959.0
+        },
+        "full": {
+          "avg10": 0.0,
+          "avg60": 0.0,
+          "avg300": 0.0,
+          "total": 1959.0
+        }
+      }
+    },
+    "after": {
+      "cur_mib": 767.99,
+      "peak_mib": 768.86,
+      "swap_cur_mib": 1195.63,
+      "swap_peak_mib": 1368.75,
+      "zswap_cur_mib": 263.0,
+      "kernel_mib": 276.65,
+      "slab_mib": 4.46,
+      "pagetables_mib": 3.74,
+      "shmem_mib": 486.03,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 407501,
+      "zswpin": 46883,
+      "zswpwb": 191315,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 6043,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "psi": {
+        "some": {
+          "avg10": 33.58,
+          "avg60": 8.14,
+          "avg300": 1.78,
+          "total": 5421250.0
+        },
+        "full": {
+          "avg10": 33.48,
+          "avg60": 8.11,
+          "avg300": 1.78,
+          "total": 5396974.0
+        }
+      }
+    },
+    "overshoot_above_high_mib": 0.86
+  },
+  "m2_4vm_collision": {
+    "name": "m2-4vm-8vcpu-sync-collision",
+    "n_vms": 4,
+    "total_burst_mib": 4096,
+    "max_mib": 1536,
+    "high_mib": 1152,
+    "guard_mib": 384,
+    "zswap_mib": 256,
+    "before_parent": {
+      "cur_mib": 403.04,
+      "peak_mib": 1152.87,
+      "swap_cur_mib": 1058.48,
+      "swap_peak_mib": 1111.48,
+      "zswap_cur_mib": 191.49,
+      "kernel_mib": 209.98,
+      "slab_mib": 4.97,
+      "pagetables_mib": 3.23,
+      "shmem_mib": 168.87,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 345379,
+      "zswpin": 75299,
+      "zswpwb": 0,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 591,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "psi": {
+        "some": {
+          "avg10": 3.6,
+          "avg60": 1.47,
+          "avg300": 0.34,
+          "total": 1106468.0
+        },
+        "full": {
+          "avg10": 3.6,
+          "avg60": 1.47,
+          "avg300": 0.34,
+          "total": 1087288.0
+        }
+      }
+    },
+    "after_parent": {
+      "cur_mib": 1050.49,
+      "peak_mib": 1153.89,
+      "swap_cur_mib": 3386.84,
+      "swap_peak_mib": 4550.19,
+      "zswap_cur_mib": 236.5,
+      "kernel_mib": 277.39,
+      "slab_mib": 11.86,
+      "pagetables_mib": 10.98,
+      "shmem_mib": 748.07,
+      "anon_thp_mib": 0.0,
+      "shmem_thp_mib": 0.0,
+      "zswpout": 1452872,
+      "zswpin": 212163,
+      "zswpwb": 992026,
+      "pswpout": 0,
+      "pswpin": 0,
+      "events": {
+        "low": 0,
+        "high": 13085,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "psi": {
+        "some": {
+          "avg10": 56.63,
+          "avg60": 27.87,
+          "avg300": 7.09,
+          "total": 22069968.0
+        },
+        "full": {
+          "avg10": 56.63,
+          "avg60": 27.87,
+          "avg300": 7.09,
+          "total": 22041717.0
+        }
+      }
+    },
+    "overshoot_above_high_mib": 1.89,
+    "all_ok": true,
+    "vms": [
+      {
+        "lane": 0,
+        "thp_enabled": "0",
+        "rc": 0,
+        "wall_s": 25.775,
+        "burst": {
+          "mib": 1024,
+          "threads": 2,
+          "alloc_s": 23.4534,
+          "total_s": 25.2796,
+          "bw_mibs": 43.7,
+          "chk": 0,
+          "verify": 0
+        },
+        "guest_oom_kill": 0,
+        "slot_cg": {
+          "cur_mib": 347.45,
+          "peak_mib": 370.7,
+          "swap_cur_mib": 1082.45,
+          "swap_peak_mib": 1124.69,
+          "zswap_cur_mib": 89.25,
+          "kernel_mib": 98.87,
+          "slab_mib": 3.58,
+          "pagetables_mib": 2.75,
+          "shmem_mib": 243.55,
+          "anon_thp_mib": 0.0,
+          "shmem_thp_mib": 0.0,
+          "zswpout": 345025,
+          "zswpin": 47162,
+          "zswpwb": 233281,
+          "pswpout": 0,
+          "pswpin": 0,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "psi": {
+            "some": {
+              "avg10": 65.69,
+              "avg60": 27.52,
+              "avg300": 6.76,
+              "total": 20885807.0
+            },
+            "full": {
+              "avg10": 65.69,
+              "avg60": 27.52,
+              "avg300": 6.76,
+              "total": 20876672.0
+            }
+          }
+        },
+        "vmm_alive": true
+      },
+      {
+        "lane": 1,
+        "thp_enabled": "0",
+        "rc": 0,
+        "wall_s": 27.08,
+        "burst": {
+          "mib": 1024,
+          "threads": 2,
+          "alloc_s": 24.5335,
+          "total_s": 26.5458,
+          "bw_mibs": 41.7,
+          "chk": 0,
+          "verify": 0
+        },
+        "guest_oom_kill": 0,
+        "slot_cg": {
+          "cur_mib": 364.93,
+          "peak_mib": 372.93,
+          "swap_cur_mib": 1066.57,
+          "swap_peak_mib": 1106.15,
+          "zswap_cur_mib": 88.38,
+          "kernel_mib": 97.98,
+          "slab_mib": 3.58,
+          "pagetables_mib": 2.74,
+          "shmem_mib": 257.9,
+          "anon_thp_mib": 0.0,
+          "shmem_thp_mib": 0.0,
+          "zswpout": 357669,
+          "zswpin": 60218,
+          "zswpwb": 231064,
+          "pswpout": 0,
+          "pswpin": 0,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "psi": {
+            "some": {
+              "avg10": 67.91,
+              "avg60": 29.03,
+              "avg300": 7.17,
+              "total": 22205424.0
+            },
+            "full": {
+              "avg10": 67.79,
+              "avg60": 29.0,
+              "avg300": 7.16,
+              "total": 22189973.0
+            }
+          }
+        },
+        "vmm_alive": true
+      },
+      {
+        "lane": 2,
+        "thp_enabled": "0",
+        "rc": 0,
+        "wall_s": 26.299,
+        "burst": {
+          "mib": 1024,
+          "threads": 2,
+          "alloc_s": 24.0824,
+          "total_s": 25.8747,
+          "bw_mibs": 42.5,
+          "chk": 0,
+          "verify": 0
+        },
+        "guest_oom_kill": 0,
+        "slot_cg": {
+          "cur_mib": 299.73,
+          "peak_mib": 374.15,
+          "swap_cur_mib": 1118.68,
+          "swap_peak_mib": 1165.36,
+          "zswap_cur_mib": 79.01,
+          "kernel_mib": 88.77,
+          "slab_mib": 3.59,
+          "pagetables_mib": 2.74,
+          "shmem_mib": 204.34,
+          "anon_thp_mib": 0.0,
+          "shmem_thp_mib": 0.0,
+          "zswpout": 365778,
+          "zswpin": 52838,
+          "zswpwb": 252335,
+          "pswpout": 0,
+          "pswpin": 0,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "psi": {
+            "some": {
+              "avg10": 68.97,
+              "avg60": 28.02,
+              "avg300": 6.85,
+              "total": 21283179.0
+            },
+            "full": {
+              "avg10": 68.97,
+              "avg60": 28.02,
+              "avg300": 6.85,
+              "total": 21273926.0
+            }
+          }
+        },
+        "vmm_alive": true
+      },
+      {
+        "lane": 3,
+        "thp_enabled": "0",
+        "rc": 0,
+        "wall_s": 23.561,
+        "burst": {
+          "mib": 1024,
+          "threads": 2,
+          "alloc_s": 18.4544,
+          "total_s": 23.2374,
+          "bw_mibs": 55.5,
+          "chk": 0,
+          "verify": 0
+        },
+        "guest_oom_kill": 0,
+        "slot_cg": {
+          "cur_mib": 265.08,
+          "peak_mib": 520.44,
+          "swap_cur_mib": 1159.3,
+          "swap_peak_mib": 1159.55,
+          "zswap_cur_mib": 77.41,
+          "kernel_mib": 87.02,
+          "slab_mib": 3.58,
+          "pagetables_mib": 2.75,
+          "shmem_mib": 165.33,
+          "anon_thp_mib": 0.0,
+          "shmem_thp_mib": 0.0,
+          "zswpout": 372503,
+          "zswpin": 51755,
+          "zswpwb": 263449,
+          "pswpout": 0,
+          "pswpin": 0,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "psi": {
+            "some": {
+              "avg10": 55.08,
+              "avg60": 24.85,
+              "avg300": 6.22,
+              "total": 19380508.0
+            },
+            "full": {
+              "avg10": 55.07,
+              "avg60": 24.83,
+              "avg300": 6.22,
+              "total": 19356789.0
+            }
+          }
+        },
+        "vmm_alive": true
+      }
+    ]
+  },
+  "m3_micropause": {
+    "cgroup_freeze_probe": {
+      "converged_to_frozen_1": false,
+      "waited_ms": 2004.57,
+      "note": "KVM vCPU HLT/KVM_RUN threads ignore JOBCTL_TRAP_FREEZE until forced VM-exit"
+    },
+    "vm_pause_0.5s": {
+      "http_pause_code": 204,
+      "pause_ms": 2.49,
+      "http_resume_code": 204,
+      "resume_ms": 2.14,
+      "reclaim_while_paused_ok": true,
+      "reclaim_ms": 1882.99,
+      "cur_before_mib": 845.75,
+      "cur_while_paused_mib": 590.09,
+      "ssh_ok": true,
+      "dmesg_warn_count": 0
+    },
+    "vm_pause_2.0s": {
+      "http_pause_code": 204,
+      "pause_ms": 2.4,
+      "http_resume_code": 204,
+      "resume_ms": 3.74,
+      "reclaim_while_paused_ok": true,
+      "reclaim_ms": 625.94,
+      "cur_before_mib": 634.51,
+      "cur_while_paused_mib": 558.18,
+      "ssh_ok": true,
+      "dmesg_warn_count": 0
+    },
+    "sigstop_0.5s": {
+      "stop_ms": 1.17,
+      "cont_ms": 0.04,
+      "reclaim_while_paused_ok": true,
+      "reclaim_ms": 549.36,
+      "cur_before_mib": 1113.69,
+      "cur_while_paused_mib": 1041.6,
+      "ssh_ok": true,
+      "dmesg_warn_count": 0
+    },
+    "sigstop_2.0s": {
+      "stop_ms": 1.13,
+      "cont_ms": 0.02,
+      "reclaim_while_paused_ok": true,
+      "reclaim_ms": 556.42,
+      "cur_before_mib": 1046.05,
+      "cur_while_paused_mib": 974.57,
+      "ssh_ok": true,
+      "dmesg_warn_count": 0
+    }
+  }
+}

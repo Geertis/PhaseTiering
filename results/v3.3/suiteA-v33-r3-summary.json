@@ -1,0 +1,310 @@
+{
+  "tag": "suiteA-v33-r3",
+  "suite": "suiteA",
+  "arm": "v33-guarded",
+  "n_vms": 4,
+  "pool_mib": 2560,
+  "high_mib": 2048,
+  "guard_mib": 512,
+  "zswap_max_mib": 192,
+  "boot_all_ready_s": 17.82,
+  "batch_s": 288.766,
+  "all_ok": true,
+  "host_oom_events": 0,
+  "host_oom_kill": 0,
+  "host_max_events": 0,
+  "host_high_events": 6015,
+  "guest_oom_total": 0,
+  "max_cxl_n2_mib": 0.0,
+  "parent_peak_mib": 2050.33,
+  "overshoot_above_high_mib": 2.33,
+  "parent_swap_peak_mib": 3803.98,
+  "parent_dram_gib_s": 255.98,
+  "mean_trace_e2e_s": 280.119,
+  "mean_trace_p99_s": 9.027,
+  "traj_zswpout": 2806335,
+  "traj_zswpin": 590387,
+  "traj_zswpwb": 1842606,
+  "rwr": 0.2104,
+  "congestion_episodes": 9,
+  "wait_donations_total": 0,
+  "total_pauses": 52,
+  "total_paused_s": 91.52,
+  "host_ctrl_cpu_s": 131.026,
+  "slots": [
+    {
+      "lane": 0,
+      "label": "dask-hiprio",
+      "role": "trace",
+      "priority": 0,
+      "returncode": 0,
+      "e2e_s": 280.119433647,
+      "tool_p50_s": 0.0341,
+      "tool_p99_s": 9.0267,
+      "executed_calls": 75,
+      "waves_ok": null,
+      "waves_total": null,
+      "waves": null,
+      "guest_oom_kill": 0,
+      "slot_host_oom_kill": 0,
+      "host_vm_peak_mib": 1322.0,
+      "host_vm_swap_peak_mib": 471.51,
+      "dram_gib_s": 103.09,
+      "traj_paging": {
+        "zswpout": 625581,
+        "zswpin": 403958,
+        "zswpwb": 126185,
+        "pswpout": 0,
+        "pswpin": 0
+      },
+      "wfb_mean_pages": 3397.7,
+      "pause_count": 0,
+      "paused_total_s": 0.0,
+      "pause_max_slice_s": 0.0,
+      "sigstop_fallback_count": 0,
+      "mean_pause_api_ms": null,
+      "donation_count": 0,
+      "numa_n2_cxl_peak_mib": 0.0
+    },
+    {
+      "lane": 1,
+      "label": "burst-1",
+      "role": "synth-burst",
+      "priority": 1,
+      "returncode": 0,
+      "e2e_s": null,
+      "tool_p50_s": null,
+      "tool_p99_s": null,
+      "executed_calls": null,
+      "waves_ok": 3,
+      "waves_total": 3,
+      "waves": [
+        {
+          "wave": 1,
+          "target_t_s": 25.0,
+          "wall_s": 15.256,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 11.9384,
+            "total_s": 14.7754,
+            "bw_mibs": 96.5,
+            "chk": 0,
+            "verify": 0
+          }
+        },
+        {
+          "wave": 2,
+          "target_t_s": 105.0,
+          "wall_s": 8.209,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 5.0034,
+            "total_s": 7.6538,
+            "bw_mibs": 230.2,
+            "chk": 0,
+            "verify": 0
+          }
+        },
+        {
+          "wave": 3,
+          "target_t_s": 185.0,
+          "wall_s": 19.185,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 13.9841,
+            "total_s": 18.5679,
+            "bw_mibs": 82.4,
+            "chk": 0,
+            "verify": 0
+          }
+        }
+      ],
+      "guest_oom_kill": 0,
+      "slot_host_oom_kill": 0,
+      "host_vm_peak_mib": 1263.84,
+      "host_vm_swap_peak_mib": 1069.39,
+      "dram_gib_s": 53.51,
+      "traj_paging": {
+        "zswpout": 493108,
+        "zswpin": 43513,
+        "zswpwb": 393358,
+        "pswpout": 0,
+        "pswpin": 0
+      },
+      "wfb_mean_pages": 0.0,
+      "pause_count": 12,
+      "paused_total_s": 19.566,
+      "pause_max_slice_s": 2.043,
+      "sigstop_fallback_count": 0,
+      "mean_pause_api_ms": 16.65,
+      "donation_count": 0,
+      "numa_n2_cxl_peak_mib": 0.0
+    },
+    {
+      "lane": 2,
+      "label": "burst-2",
+      "role": "synth-burst",
+      "priority": 1,
+      "returncode": 0,
+      "e2e_s": null,
+      "tool_p50_s": null,
+      "tool_p99_s": null,
+      "executed_calls": null,
+      "waves_ok": 3,
+      "waves_total": 3,
+      "waves": [
+        {
+          "wave": 1,
+          "target_t_s": 25.0,
+          "wall_s": 20.96,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 17.2602,
+            "total_s": 20.5567,
+            "bw_mibs": 66.7,
+            "chk": 0,
+            "verify": 0
+          }
+        },
+        {
+          "wave": 2,
+          "target_t_s": 105.0,
+          "wall_s": 13.714,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 9.7409,
+            "total_s": 13.1279,
+            "bw_mibs": 118.3,
+            "chk": 0,
+            "verify": 0
+          }
+        },
+        {
+          "wave": 3,
+          "target_t_s": 185.0,
+          "wall_s": 21.064,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 17.0629,
+            "total_s": 20.501,
+            "bw_mibs": 67.5,
+            "chk": 0,
+            "verify": 0
+          }
+        }
+      ],
+      "guest_oom_kill": 0,
+      "slot_host_oom_kill": 0,
+      "host_vm_peak_mib": 645.8,
+      "host_vm_swap_peak_mib": 1245.87,
+      "dram_gib_s": 42.35,
+      "traj_paging": {
+        "zswpout": 866037,
+        "zswpin": 67304,
+        "zswpwb": 686511,
+        "pswpout": 0,
+        "pswpin": 0
+      },
+      "wfb_mean_pages": 0.0,
+      "pause_count": 20,
+      "paused_total_s": 35.916,
+      "pause_max_slice_s": 2.118,
+      "sigstop_fallback_count": 0,
+      "mean_pause_api_ms": 19.23,
+      "donation_count": 0,
+      "numa_n2_cxl_peak_mib": 0.0
+    },
+    {
+      "lane": 3,
+      "label": "burst-3",
+      "role": "synth-burst",
+      "priority": 1,
+      "returncode": 0,
+      "e2e_s": null,
+      "tool_p50_s": null,
+      "tool_p99_s": null,
+      "executed_calls": null,
+      "waves_ok": 3,
+      "waves_total": 3,
+      "waves": [
+        {
+          "wave": 1,
+          "target_t_s": 25.0,
+          "wall_s": 20.96,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 17.2391,
+            "total_s": 20.5211,
+            "bw_mibs": 66.8,
+            "chk": 0,
+            "verify": 0
+          }
+        },
+        {
+          "wave": 2,
+          "target_t_s": 105.0,
+          "wall_s": 16.018,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 12.3387,
+            "total_s": 15.4267,
+            "bw_mibs": 93.4,
+            "chk": 0,
+            "verify": 0
+          }
+        },
+        {
+          "wave": 3,
+          "target_t_s": 185.0,
+          "wall_s": 21.09,
+          "rc": 0,
+          "burst": {
+            "mib": 1152,
+            "threads": 2,
+            "alloc_s": 17.1656,
+            "total_s": 20.5005,
+            "bw_mibs": 67.1,
+            "chk": 0,
+            "verify": 0
+          }
+        }
+      ],
+      "guest_oom_kill": 0,
+      "slot_host_oom_kill": 0,
+      "host_vm_peak_mib": 643.87,
+      "host_vm_swap_peak_mib": 1224.07,
+      "dram_gib_s": 43.56,
+      "traj_paging": {
+        "zswpout": 821609,
+        "zswpin": 75612,
+        "zswpwb": 636552,
+        "pswpout": 0,
+        "pswpin": 0
+      },
+      "wfb_mean_pages": 0.0,
+      "pause_count": 20,
+      "paused_total_s": 36.036,
+      "pause_max_slice_s": 2.048,
+      "sigstop_fallback_count": 0,
+      "mean_pause_api_ms": 12.86,
+      "donation_count": 0,
+      "numa_n2_cxl_peak_mib": 0.0
+    }
+  ]
+}

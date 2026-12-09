@@ -1,0 +1,6 @@
+# Minimal Kconfig delta over 6.10.0-demeter-v77-ssd to enable native virtio-vsock
+# Preserves exact vermagic for binary compatibility with demeter_balloon.ko.
+CONFIG_VSOCKETS=y
+CONFIG_VSOCKETS_DIAG=y
+CONFIG_VIRTIO_VSOCKETS=y
+CONFIG_VIRTIO_VSOCKETS_COMMON=y

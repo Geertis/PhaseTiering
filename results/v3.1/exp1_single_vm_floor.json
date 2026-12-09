@@ -1,0 +1,2018 @@
+{
+  "host_kernel": "6.10.0-demeterhost",
+  "orig_zswap": {
+    "enabled": "N",
+    "compressor": "zstd",
+    "zpool": "zbud",
+    "max_pool_percent": "20"
+  },
+  "arms": [
+    {
+      "arm": "shared-on_zswap-off",
+      "shared": true,
+      "zswap_requested": false,
+      "zswap_actual": {
+        "enabled": "N",
+        "compressor": "zstd",
+        "zpool": "zbud",
+        "max_pool_percent": "20"
+      },
+      "stages": {
+        "S0_boot_ready": {
+          "boot_s": 2.4,
+          "host": {
+            "memory_current_mib": 389.18,
+            "memory_peak_mib": 389.5,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 316.02,
+            "vmm_numa_mib": {
+              "N1": 317.82
+            },
+            "stat_mib": {
+              "anon": 4.96,
+              "file": 380.41,
+              "shmem": 309.75,
+              "kernel": 3.66,
+              "slab_reclaimable": 1.31,
+              "slab_unreclaimable": 0.29,
+              "pagetables": 0.73,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 84955,
+              "pgmajfault": 26
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3761.93,
+            "mem_avail_mib": 3818.04,
+            "cached_mib": 83.6,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": null,
+            "ssh_rtt_s": 0.2988
+          }
+        },
+        "S1_peak": {
+          "host": {
+            "memory_current_mib": 1698.11,
+            "memory_peak_mib": 1698.36,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 1607.98,
+            "vmm_numa_mib": {
+              "N1": 1608.77
+            },
+            "stat_mib": {
+              "anon": 4.97,
+              "file": 1681.23,
+              "shmem": 1600.7,
+              "kernel": 11.82,
+              "slab_reclaimable": 4.3,
+              "slab_unreclaimable": 0.41,
+              "pagetables": 3.27,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 417075,
+              "pgmajfault": 26
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 2481.75,
+            "mem_avail_mib": 2539.25,
+            "cached_mib": 84.76,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "peak",
+              "alloc_s": 2.412,
+              "persist_mib": 256,
+              "ephemeral_mib": 1024
+            },
+            "ssh_rtt_s": 0.2635
+          }
+        },
+        "S1_post_release_reporting": {
+          "host": {
+            "memory_current_mib": 1309.61,
+            "memory_peak_mib": 1705.07,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 1217.41,
+            "vmm_numa_mib": {
+              "N1": 1218.46
+            },
+            "stat_mib": {
+              "anon": 4.97,
+              "file": 1293.57,
+              "shmem": 1210.39,
+              "kernel": 11.02,
+              "slab_reclaimable": 3.48,
+              "slab_unreclaimable": 0.41,
+              "pagetables": 3.28,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 418804,
+              "pgmajfault": 26
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3459.91,
+            "mem_avail_mib": 3518.29,
+            "cached_mib": 85.48,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "released",
+              "release_s": 1.563
+            },
+            "ssh_rtt_s": 0.253
+          }
+        },
+        "S2a_host_reclaim_ladder": [
+          {
+            "reclaim": {
+              "target_mib": 256,
+              "elapsed_s": 2.242,
+              "attempts": 13,
+              "eagain": 0,
+              "final_current_mib": 255.82
+            },
+            "host": {
+              "memory_current_mib": 255.82,
+              "memory_peak_mib": 1705.07,
+              "memory_swap_current_mib": 971.36,
+              "memory_swap_peak_mib": 971.86,
+              "memory_zswap_current_mib": 0.0,
+              "vmm_rss_mib": 245.41,
+              "vmm_numa_mib": {
+                "N1": 243.9
+              },
+              "stat_mib": {
+                "anon": 0.0,
+                "file": 243.84,
+                "shmem": 243.83,
+                "kernel": 10.7,
+                "slab_reclaimable": 3.16,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 0.0,
+                "zswapped": 0.0
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 0,
+                "zswpout": 0,
+                "zswpwb": 0,
+                "pgfault": 419726,
+                "pgmajfault": 907
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3466.8,
+              "mem_avail_mib": 3525.18,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.563
+              },
+              "ssh_rtt_s": 1.1714
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 128,
+              "elapsed_s": 0.014,
+              "attempts": 2,
+              "eagain": 0,
+              "final_current_mib": 127.89
+            },
+            "host": {
+              "memory_current_mib": 127.89,
+              "memory_peak_mib": 1705.07,
+              "memory_swap_current_mib": 933.93,
+              "memory_swap_peak_mib": 971.86,
+              "memory_zswap_current_mib": 0.0,
+              "vmm_rss_mib": 110.45,
+              "vmm_numa_mib": {
+                "N0": 0.0,
+                "N1": 109.42
+              },
+              "stat_mib": {
+                "anon": 0.17,
+                "file": 109.7,
+                "shmem": 107.93,
+                "kernel": 10.3,
+                "slab_reclaimable": 2.77,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 0.0,
+                "zswapped": 0.0
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 0,
+                "zswpout": 0,
+                "zswpwb": 0,
+                "pgfault": 430815,
+                "pgmajfault": 10099
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3468.09,
+              "mem_avail_mib": 3526.48,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.563
+              },
+              "ssh_rtt_s": 0.3263
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 64,
+              "elapsed_s": 0.119,
+              "attempts": 2,
+              "eagain": 0,
+              "final_current_mib": 63.99
+            },
+            "host": {
+              "memory_current_mib": 63.99,
+              "memory_peak_mib": 1705.07,
+              "memory_swap_current_mib": 991.74,
+              "memory_swap_peak_mib": 991.97,
+              "memory_zswap_current_mib": 0.0,
+              "vmm_rss_mib": 51.45,
+              "vmm_numa_mib": {
+                "N0": 0.0,
+                "N1": 50.21
+              },
+              "stat_mib": {
+                "anon": 0.06,
+                "file": 50.16,
+                "shmem": 50.14,
+                "kernel": 10.3,
+                "slab_reclaimable": 2.77,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 0.0,
+                "zswapped": 0.0
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 0,
+                "zswpout": 0,
+                "zswpwb": 0,
+                "pgfault": 431579,
+                "pgmajfault": 10698
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3474.3,
+              "mem_avail_mib": 3532.68,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.563
+              },
+              "ssh_rtt_s": 0.5038
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 32,
+              "elapsed_s": 0.107,
+              "attempts": 2,
+              "eagain": 0,
+              "final_current_mib": 31.79
+            },
+            "host": {
+              "memory_current_mib": 31.79,
+              "memory_peak_mib": 1705.07,
+              "memory_swap_current_mib": 1042.36,
+              "memory_swap_peak_mib": 1042.36,
+              "memory_zswap_current_mib": 0.0,
+              "vmm_rss_mib": 1.46,
+              "vmm_numa_mib": {
+                "N1": 0.02
+              },
+              "stat_mib": {
+                "anon": 0.0,
+                "file": 0.01,
+                "shmem": 0.0,
+                "kernel": 10.3,
+                "slab_reclaimable": 2.77,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 0.0,
+                "zswapped": 0.0
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 0,
+                "zswpout": 0,
+                "zswpwb": 0,
+                "pgfault": 434700,
+                "pgmajfault": 12914
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3481.09,
+              "mem_avail_mib": 3539.47,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.563
+              },
+              "ssh_rtt_s": 0.8226
+            }
+          }
+        ],
+        "S2b_extreme_wait_floor": {
+          "reclaim": {
+            "target_mib": 16,
+            "elapsed_s": 0.136,
+            "attempts": 2,
+            "eagain": 0,
+            "final_current_mib": 15.84
+          },
+          "host": {
+            "memory_current_mib": 15.84,
+            "memory_peak_mib": 1705.07,
+            "memory_swap_current_mib": 681.18,
+            "memory_swap_peak_mib": 1042.36,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 1.89,
+            "vmm_numa_mib": {
+              "N1": 0.02
+            },
+            "stat_mib": {
+              "anon": 0.0,
+              "file": 0.01,
+              "shmem": 0.0,
+              "kernel": 9.5,
+              "slab_reclaimable": 1.97,
+              "slab_unreclaimable": 0.41,
+              "pagetables": 3.28,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 455517,
+              "pgmajfault": 19001
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3545.17,
+            "mem_avail_mib": 3568.38,
+            "cached_mib": 55.45,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "released",
+              "release_s": 1.563
+            },
+            "ssh_rtt_s": 1.2476
+          }
+        },
+        "S3_cold_wakeup": {
+          "wake_ssh_cmd_s": 0.2569,
+          "wake_touch_256m_s": 2.4799,
+          "delta_zswpin": 0,
+          "delta_pswpin": 0,
+          "host": {
+            "memory_current_mib": 376.02,
+            "memory_peak_mib": 1705.07,
+            "memory_swap_current_mib": 212.93,
+            "memory_swap_peak_mib": 1042.36,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 339.89,
+            "vmm_numa_mib": {
+              "N1": 338.4
+            },
+            "stat_mib": {
+              "anon": 0.86,
+              "file": 351.1,
+              "shmem": 336.09,
+              "kernel": 9.24,
+              "slab_reclaimable": 1.7,
+              "slab_unreclaimable": 0.42,
+              "pagetables": 3.28,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 541882,
+              "pgmajfault": 35631
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3546.86,
+            "mem_avail_mib": 3570.76,
+            "cached_mib": 55.97,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "woke",
+              "wake_touch_s": 2.4799,
+              "pages": 65536,
+              "checksum": 0
+            },
+            "ssh_rtt_s": 0.2609
+          }
+        },
+        "S4_unpredicted_burst_under_high": {
+          "host_high_mib": 512,
+          "host_max_mib": 1024,
+          "burst_mib": 1536,
+          "burst_s": 28.589,
+          "sampled_host_peak_mib": 512.25,
+          "delta_high_events": 11475,
+          "delta_oom_events": 0,
+          "delta_oom_kill": 0,
+          "delta_zswpout": 0,
+          "delta_pswpout": 0,
+          "host": {
+            "memory_current_mib": 511.85,
+            "memory_peak_mib": 1705.07,
+            "memory_swap_current_mib": 1582.07,
+            "memory_swap_peak_mib": 1597.7,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 492.14,
+            "vmm_numa_mib": {
+              "N0": 0.0,
+              "N1": 489.54
+            },
+            "stat_mib": {
+              "anon": 0.21,
+              "file": 489.41,
+              "shmem": 488.6,
+              "kernel": 14.6,
+              "slab_reclaimable": 5.1,
+              "slab_unreclaimable": 0.47,
+              "pagetables": 4.2,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 1411666,
+              "pgmajfault": 137520
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 11475,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 2024.19,
+            "mem_avail_mib": 2042.93,
+            "cached_mib": 54.25,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "bursted",
+              "burst_mib": 1536,
+              "burst_s": 28.589,
+              "checksum": 0
+            },
+            "ssh_rtt_s": 0.579
+          }
+        }
+      }
+    },
+    {
+      "arm": "shared-on_zswap-on",
+      "shared": true,
+      "zswap_requested": true,
+      "zswap_actual": {
+        "enabled": "Y",
+        "compressor": "zstd",
+        "zpool": "zbud",
+        "max_pool_percent": "20"
+      },
+      "stages": {
+        "S0_boot_ready": {
+          "boot_s": 2.36,
+          "host": {
+            "memory_current_mib": 386.02,
+            "memory_peak_mib": 386.26,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 315.05,
+            "vmm_numa_mib": {
+              "N1": 318.44
+            },
+            "stat_mib": {
+              "anon": 4.95,
+              "file": 373.55,
+              "shmem": 308.45,
+              "kernel": 3.41,
+              "slab_reclaimable": 1.12,
+              "slab_unreclaimable": 0.27,
+              "pagetables": 0.73,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 84594,
+              "pgmajfault": 4
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3759.07,
+            "mem_avail_mib": 3815.83,
+            "cached_mib": 83.55,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": null,
+            "ssh_rtt_s": 0.2953
+          }
+        },
+        "S1_peak": {
+          "host": {
+            "memory_current_mib": 1694.22,
+            "memory_peak_mib": 1694.46,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 1606.0,
+            "vmm_numa_mib": {
+              "N1": 1608.73
+            },
+            "stat_mib": {
+              "anon": 4.96,
+              "file": 1677.39,
+              "shmem": 1600.7,
+              "kernel": 11.62,
+              "slab_reclaimable": 4.09,
+              "slab_unreclaimable": 0.41,
+              "pagetables": 3.27,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 416224,
+              "pgmajfault": 4
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 2479.93,
+            "mem_avail_mib": 2538.26,
+            "cached_mib": 84.76,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "peak",
+              "alloc_s": 2.419,
+              "persist_mib": 256,
+              "ephemeral_mib": 1024
+            },
+            "ssh_rtt_s": 0.2529
+          }
+        },
+        "S1_post_release_reporting": {
+          "host": {
+            "memory_current_mib": 1282.99,
+            "memory_peak_mib": 1702.16,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 1194.22,
+            "vmm_numa_mib": {
+              "N1": 1195.79
+            },
+            "stat_mib": {
+              "anon": 4.96,
+              "file": 1267.09,
+              "shmem": 1187.76,
+              "kernel": 10.77,
+              "slab_reclaimable": 3.24,
+              "slab_unreclaimable": 0.41,
+              "pagetables": 3.28,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 417851,
+              "pgmajfault": 4
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3465.86,
+            "mem_avail_mib": 3525.09,
+            "cached_mib": 85.48,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "released",
+              "release_s": 1.566
+            },
+            "ssh_rtt_s": 0.2554
+          }
+        },
+        "S2a_host_reclaim_ladder": [
+          {
+            "reclaim": {
+              "target_mib": 256,
+              "elapsed_s": 2.436,
+              "attempts": 12,
+              "eagain": 0,
+              "final_current_mib": 255.99
+            },
+            "host": {
+              "memory_current_mib": 255.98,
+              "memory_peak_mib": 1702.16,
+              "memory_swap_current_mib": 907.3,
+              "memory_swap_peak_mib": 907.3,
+              "memory_zswap_current_mib": 194.35,
+              "vmm_rss_mib": 52.98,
+              "vmm_numa_mib": {
+                "N1": 53.5
+              },
+              "stat_mib": {
+                "anon": 0.09,
+                "file": 50.79,
+                "shmem": 50.78,
+                "kernel": 204.28,
+                "slab_reclaimable": 2.38,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 194.35,
+                "zswapped": 900.72
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 2166,
+                "zswpout": 233089,
+                "zswpwb": 0,
+                "pgfault": 419911,
+                "pgmajfault": 1271
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3480.12,
+              "mem_avail_mib": 3539.35,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.566
+              },
+              "ssh_rtt_s": 0.3813
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 128,
+              "elapsed_s": 0.454,
+              "attempts": 6,
+              "eagain": 5,
+              "final_current_mib": 215.12
+            },
+            "host": {
+              "memory_current_mib": 215.12,
+              "memory_peak_mib": 1702.16,
+              "memory_swap_current_mib": 958.47,
+              "memory_swap_peak_mib": 958.47,
+              "memory_zswap_current_mib": 204.95,
+              "vmm_rss_mib": 2.98,
+              "vmm_numa_mib": {
+                "N1": 2.63
+              },
+              "stat_mib": {
+                "anon": 0.0,
+                "file": 0.04,
+                "shmem": 0.03,
+                "kernel": 214.87,
+                "slab_reclaimable": 2.38,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 204.95,
+                "zswapped": 952.27
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 16753,
+                "zswpout": 260872,
+                "zswpwb": 0,
+                "pgfault": 432315,
+                "pgmajfault": 11053
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3485.95,
+              "mem_avail_mib": 3545.18,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.566
+              },
+              "ssh_rtt_s": 0.3894
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 64,
+              "elapsed_s": 0.337,
+              "attempts": 6,
+              "eagain": 5,
+              "final_current_mib": 163.95
+            },
+            "host": {
+              "memory_current_mib": 163.95,
+              "memory_peak_mib": 1702.16,
+              "memory_swap_current_mib": 720.1,
+              "memory_swap_peak_mib": 958.47,
+              "memory_zswap_current_mib": 154.01,
+              "vmm_rss_mib": 2.98,
+              "vmm_numa_mib": {
+                "N1": 2.63
+              },
+              "stat_mib": {
+                "anon": 0.0,
+                "file": 0.01,
+                "shmem": 0.0,
+                "kernel": 163.39,
+                "slab_reclaimable": 1.84,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 154.01,
+                "zswapped": 713.84
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 33753,
+                "zswpout": 278066,
+                "zswpwb": 0,
+                "pgfault": 448217,
+                "pgmajfault": 16408
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3490.16,
+              "mem_avail_mib": 3549.4,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.566
+              },
+              "ssh_rtt_s": 0.3706
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 32,
+              "elapsed_s": 0.295,
+              "attempts": 5,
+              "eagain": 5,
+              "final_current_mib": 164.18
+            },
+            "host": {
+              "memory_current_mib": 164.18,
+              "memory_peak_mib": 1702.16,
+              "memory_swap_current_mib": 720.18,
+              "memory_swap_peak_mib": 958.47,
+              "memory_zswap_current_mib": 154.08,
+              "vmm_rss_mib": 2.98,
+              "vmm_numa_mib": {
+                "N1": 2.63
+              },
+              "stat_mib": {
+                "anon": 0.0,
+                "file": 0.01,
+                "shmem": 0.0,
+                "kernel": 163.46,
+                "slab_reclaimable": 1.84,
+                "slab_unreclaimable": 0.41,
+                "pagetables": 3.28,
+                "zswap": 154.08,
+                "zswapped": 714.17
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 48013,
+                "zswpout": 292411,
+                "zswpwb": 0,
+                "pgfault": 461660,
+                "pgmajfault": 21107
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3492.82,
+              "mem_avail_mib": 3552.07,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.566
+              },
+              "ssh_rtt_s": 0.3764
+            }
+          }
+        ],
+        "S2b_extreme_wait_floor": {
+          "reclaim": {
+            "target_mib": 16,
+            "elapsed_s": 0.403,
+            "attempts": 6,
+            "eagain": 5,
+            "final_current_mib": 126.62
+          },
+          "host": {
+            "memory_current_mib": 126.62,
+            "memory_peak_mib": 1702.16,
+            "memory_swap_current_mib": 549.08,
+            "memory_swap_peak_mib": 958.47,
+            "memory_zswap_current_mib": 117.03,
+            "vmm_rss_mib": 3.53,
+            "vmm_numa_mib": {
+              "N1": 2.63
+            },
+            "stat_mib": {
+              "anon": 0.0,
+              "file": 0.03,
+              "shmem": 0.0,
+              "kernel": 126.07,
+              "slab_reclaimable": 1.5,
+              "slab_unreclaimable": 0.41,
+              "pagetables": 3.28,
+              "zswap": 117.03,
+              "zswapped": 543.15
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 72560,
+              "zswpout": 313330,
+              "zswpwb": 0,
+              "pgfault": 483442,
+              "pgmajfault": 29947
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3554.79,
+            "mem_avail_mib": 3578.02,
+            "cached_mib": 55.44,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "released",
+              "release_s": 1.566
+            },
+            "ssh_rtt_s": 0.5032
+          }
+        },
+        "S3_cold_wakeup": {
+          "wake_ssh_cmd_s": 0.2287,
+          "wake_touch_256m_s": 0.3758,
+          "delta_zswpin": 69517,
+          "delta_pswpin": 0,
+          "host": {
+            "memory_current_mib": 403.01,
+            "memory_peak_mib": 1702.16,
+            "memory_swap_current_mib": 218.08,
+            "memory_swap_peak_mib": 958.47,
+            "memory_zswap_current_mib": 39.51,
+            "vmm_rss_mib": 332.53,
+            "vmm_numa_mib": {
+              "N1": 332.76
+            },
+            "stat_mib": {
+              "anon": 0.67,
+              "file": 342.07,
+              "shmem": 329.46,
+              "kernel": 48.55,
+              "slab_reclaimable": 1.5,
+              "slab_unreclaimable": 0.41,
+              "pagetables": 3.28,
+              "zswap": 39.51,
+              "zswapped": 201.34
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 158989,
+              "zswpout": 313330,
+              "zswpwb": 0,
+              "pgfault": 567988,
+              "pgmajfault": 45914
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3554.3,
+            "mem_avail_mib": 3578.08,
+            "cached_mib": 55.84,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "woke",
+              "wake_touch_s": 0.3758,
+              "pages": 65536,
+              "checksum": 0
+            },
+            "ssh_rtt_s": 0.2493
+          }
+        },
+        "S4_unpredicted_burst_under_high": {
+          "host_high_mib": 512,
+          "host_max_mib": 1024,
+          "burst_mib": 1536,
+          "burst_s": 13.152,
+          "sampled_host_peak_mib": 512.2,
+          "delta_high_events": 11623,
+          "delta_oom_events": 0,
+          "delta_oom_kill": 0,
+          "delta_zswpout": 1078280,
+          "delta_pswpout": 0,
+          "host": {
+            "memory_current_mib": 511.93,
+            "memory_peak_mib": 1702.16,
+            "memory_swap_current_mib": 1998.03,
+            "memory_swap_peak_mib": 1999.54,
+            "memory_zswap_current_mib": 426.96,
+            "vmm_rss_mib": 72.07,
+            "vmm_numa_mib": {
+              "N1": 70.64
+            },
+            "stat_mib": {
+              "anon": 0.09,
+              "file": 68.12,
+              "shmem": 68.12,
+              "kernel": 441.31,
+              "slab_reclaimable": 4.88,
+              "slab_unreclaimable": 0.46,
+              "pagetables": 4.18,
+              "zswap": 426.96,
+              "zswapped": 1990.8
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 776559,
+              "zswpout": 1391610,
+              "zswpwb": 0,
+              "pgfault": 1518222,
+              "pgmajfault": 196263
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 11623,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 2030.41,
+            "mem_avail_mib": 2047.16,
+            "cached_mib": 51.8,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "bursted",
+              "burst_mib": 1536,
+              "burst_s": 13.152,
+              "checksum": 0
+            },
+            "ssh_rtt_s": 0.623
+          }
+        }
+      }
+    },
+    {
+      "arm": "shared-off_zswap-on",
+      "shared": false,
+      "zswap_requested": true,
+      "zswap_actual": {
+        "enabled": "Y",
+        "compressor": "zstd",
+        "zpool": "zbud",
+        "max_pool_percent": "20"
+      },
+      "stages": {
+        "S0_boot_ready": {
+          "boot_s": 2.39,
+          "host": {
+            "memory_current_mib": 393.76,
+            "memory_peak_mib": 394.09,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 326.7,
+            "vmm_numa_mib": {
+              "N1": 328.02
+            },
+            "stat_mib": {
+              "anon": 322.93,
+              "file": 64.98,
+              "shmem": 0.0,
+              "kernel": 2.08,
+              "slab_reclaimable": 0.39,
+              "slab_unreclaimable": 0.25,
+              "pagetables": 0.72,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 5496,
+              "pgmajfault": 7
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3755.95,
+            "mem_avail_mib": 3812.86,
+            "cached_mib": 83.55,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": null,
+            "ssh_rtt_s": 0.287
+          }
+        },
+        "S1_peak": {
+          "host": {
+            "memory_current_mib": 1713.1,
+            "memory_peak_mib": 1713.33,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 1628.95,
+            "vmm_numa_mib": {
+              "N1": 1629.97
+            },
+            "stat_mib": {
+              "anon": 1626.89,
+              "file": 76.19,
+              "shmem": 0.0,
+              "kernel": 4.68,
+              "slab_reclaimable": 0.39,
+              "slab_unreclaimable": 0.26,
+              "pagetables": 3.28,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 6683,
+              "pgmajfault": 7
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 2465.19,
+            "mem_avail_mib": 2523.5,
+            "cached_mib": 84.76,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "peak",
+              "alloc_s": 1.391,
+              "persist_mib": 256,
+              "ephemeral_mib": 1024
+            },
+            "ssh_rtt_s": 0.2681
+          }
+        },
+        "S1_post_release_reporting": {
+          "host": {
+            "memory_current_mib": 1252.06,
+            "memory_peak_mib": 1721.87,
+            "memory_swap_current_mib": 0.0,
+            "memory_swap_peak_mib": 0.0,
+            "memory_zswap_current_mib": 0.0,
+            "vmm_rss_mib": 1135.49,
+            "vmm_numa_mib": {
+              "N1": 1135.61
+            },
+            "stat_mib": {
+              "anon": 1132.53,
+              "file": 79.0,
+              "shmem": 0.0,
+              "kernel": 4.11,
+              "slab_reclaimable": 0.42,
+              "slab_unreclaimable": 0.28,
+              "pagetables": 2.38,
+              "zswap": 0.0,
+              "zswapped": 0.0
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 0,
+              "zswpout": 0,
+              "zswpwb": 0,
+              "pgfault": 8519,
+              "pgmajfault": 7
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3466.83,
+            "mem_avail_mib": 3526.0,
+            "cached_mib": 85.48,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "released",
+              "release_s": 1.564
+            },
+            "ssh_rtt_s": 0.2477
+          }
+        },
+        "S2a_host_reclaim_ladder": [
+          {
+            "reclaim": {
+              "target_mib": 256,
+              "elapsed_s": 3.054,
+              "attempts": 13,
+              "eagain": 0,
+              "final_current_mib": 190.6
+            },
+            "host": {
+              "memory_current_mib": 190.6,
+              "memory_peak_mib": 1721.87,
+              "memory_swap_current_mib": 753.6,
+              "memory_swap_peak_mib": 753.6,
+              "memory_zswap_current_mib": 30.37,
+              "vmm_rss_mib": 152.56,
+              "vmm_numa_mib": {
+                "N1": 152.71
+              },
+              "stat_mib": {
+                "anon": 150.07,
+                "file": 0.01,
+                "shmem": 0.0,
+                "kernel": 33.87,
+                "slab_reclaimable": 0.11,
+                "slab_unreclaimable": 0.28,
+                "pagetables": 1.93,
+                "zswap": 30.37,
+                "zswapped": 129.36
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 367,
+                "zswpout": 33889,
+                "zswpwb": 0,
+                "pgfault": 11178,
+                "pgmajfault": 1219
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3493.28,
+              "mem_avail_mib": 3552.45,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.564
+              },
+              "ssh_rtt_s": 0.3449
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 128,
+              "elapsed_s": 0.203,
+              "attempts": 2,
+              "eagain": 0,
+              "final_current_mib": 127.27
+            },
+            "host": {
+              "memory_current_mib": 127.27,
+              "memory_peak_mib": 1721.87,
+              "memory_swap_current_mib": 686.43,
+              "memory_swap_peak_mib": 753.6,
+              "memory_zswap_current_mib": 27.85,
+              "vmm_rss_mib": 95.0,
+              "vmm_numa_mib": {
+                "N1": 96.54
+              },
+              "stat_mib": {
+                "anon": 93.91,
+                "file": 0.01,
+                "shmem": 0.0,
+                "kernel": 31.34,
+                "slab_reclaimable": 0.11,
+                "slab_unreclaimable": 0.28,
+                "pagetables": 1.92,
+                "zswap": 27.85,
+                "zswapped": 126.73
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 7770,
+                "zswpout": 40633,
+                "zswpwb": 0,
+                "pgfault": 19615,
+                "pgmajfault": 6239
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3495.11,
+              "mem_avail_mib": 3554.29,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.564
+              },
+              "ssh_rtt_s": 0.4399
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 64,
+              "elapsed_s": 0.403,
+              "attempts": 2,
+              "eagain": 0,
+              "final_current_mib": 62.3
+            },
+            "host": {
+              "memory_current_mib": 62.3,
+              "memory_peak_mib": 1721.87,
+              "memory_swap_current_mib": 766.45,
+              "memory_swap_peak_mib": 766.45,
+              "memory_zswap_current_mib": 34.66,
+              "vmm_rss_mib": 2.06,
+              "vmm_numa_mib": {
+                "N1": 2.82
+              },
+              "stat_mib": {
+                "anon": 0.19,
+                "file": 0.01,
+                "shmem": 0.0,
+                "kernel": 38.15,
+                "slab_reclaimable": 0.11,
+                "slab_unreclaimable": 0.28,
+                "pagetables": 1.92,
+                "zswap": 34.66,
+                "zswapped": 149.62
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 11703,
+                "zswpout": 50426,
+                "zswpwb": 0,
+                "pgfault": 26155,
+                "pgmajfault": 10970
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3499.21,
+              "mem_avail_mib": 3558.4,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.564
+              },
+              "ssh_rtt_s": 0.5617
+            }
+          },
+          {
+            "reclaim": {
+              "target_mib": 32,
+              "elapsed_s": 0.294,
+              "attempts": 6,
+              "eagain": 5,
+              "final_current_mib": 48.11
+            },
+            "host": {
+              "memory_current_mib": 48.11,
+              "memory_peak_mib": 1721.87,
+              "memory_swap_current_mib": 597.35,
+              "memory_swap_peak_mib": 766.45,
+              "memory_zswap_current_mib": 38.21,
+              "vmm_rss_mib": 2.06,
+              "vmm_numa_mib": {
+                "N1": 2.66
+              },
+              "stat_mib": {
+                "anon": 0.03,
+                "file": 0.01,
+                "shmem": 0.0,
+                "kernel": 41.85,
+                "slab_reclaimable": 0.11,
+                "slab_unreclaimable": 0.29,
+                "pagetables": 1.92,
+                "zswap": 38.21,
+                "zswapped": 157.59
+              },
+              "paging_counts": {
+                "pswpin": 0,
+                "pswpout": 0,
+                "zswpin": 22429,
+                "zswpout": 63369,
+                "zswpwb": 0,
+                "pgfault": 44283,
+                "pgmajfault": 21588
+              },
+              "memory_events": {
+                "low": 0,
+                "high": 0,
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0,
+                "oom_group_kill": 0
+              },
+              "swap_events": {
+                "high": 0,
+                "max": 0,
+                "fail": 0
+              }
+            },
+            "guest": {
+              "mem_total_mib": 3980.56,
+              "mem_free_mib": 3500.89,
+              "mem_avail_mib": 3560.07,
+              "cached_mib": 85.48,
+              "swap_total_mib": 0.0,
+              "oom_kill": 0,
+              "reporting_pages": -1,
+              "helper": {
+                "phase": "released",
+                "release_s": 1.564
+              },
+              "ssh_rtt_s": 0.5216
+            }
+          }
+        ],
+        "S2b_extreme_wait_floor": {
+          "reclaim": {
+            "target_mib": 16,
+            "elapsed_s": 0.386,
+            "attempts": 6,
+            "eagain": 5,
+            "final_current_mib": 39.86
+          },
+          "host": {
+            "memory_current_mib": 39.86,
+            "memory_peak_mib": 1721.87,
+            "memory_swap_current_mib": 561.78,
+            "memory_swap_peak_mib": 766.45,
+            "memory_zswap_current_mib": 35.83,
+            "vmm_rss_mib": 2.78,
+            "vmm_numa_mib": {
+              "N1": 2.74
+            },
+            "stat_mib": {
+              "anon": 0.06,
+              "file": 0.03,
+              "shmem": 0.0,
+              "kernel": 39.46,
+              "slab_reclaimable": 0.11,
+              "slab_unreclaimable": 0.29,
+              "pagetables": 1.92,
+              "zswap": 35.83,
+              "zswapped": 145.26
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 42149,
+              "zswpout": 82555,
+              "zswpwb": 0,
+              "pgfault": 73831,
+              "pgmajfault": 38511
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3558.33,
+            "mem_avail_mib": 3581.84,
+            "cached_mib": 55.61,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "released",
+              "release_s": 1.564
+            },
+            "ssh_rtt_s": 0.5785
+          }
+        },
+        "S3_cold_wakeup": {
+          "wake_ssh_cmd_s": 0.2731,
+          "wake_touch_256m_s": 2.5491,
+          "delta_zswpin": 4045,
+          "delta_pswpin": 0,
+          "host": {
+            "memory_current_mib": 382.69,
+            "memory_peak_mib": 1721.87,
+            "memory_swap_current_mib": 487.78,
+            "memory_swap_peak_mib": 766.45,
+            "memory_zswap_current_mib": 15.15,
+            "vmm_rss_mib": 340.78,
+            "vmm_numa_mib": {
+              "N1": 341.5
+            },
+            "stat_mib": {
+              "anon": 338.87,
+              "file": 12.87,
+              "shmem": 0.0,
+              "kernel": 19.38,
+              "slab_reclaimable": 0.12,
+              "slab_unreclaimable": 0.32,
+              "pagetables": 1.92,
+              "zswap": 15.15,
+              "zswapped": 67.29
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 60197,
+              "zswpout": 82555,
+              "zswpwb": 0,
+              "pgfault": 222437,
+              "pgmajfault": 62178
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 0,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 3555.41,
+            "mem_avail_mib": 3579.43,
+            "cached_mib": 56.02,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "woke",
+              "wake_touch_s": 2.5491,
+              "pages": 65536,
+              "checksum": 0
+            },
+            "ssh_rtt_s": 0.2476
+          }
+        },
+        "S4_unpredicted_burst_under_high": {
+          "host_high_mib": 512,
+          "host_max_mib": 1024,
+          "burst_mib": 1536,
+          "burst_s": 23.588,
+          "sampled_host_peak_mib": 514.1,
+          "delta_high_events": 7100,
+          "delta_oom_events": 0,
+          "delta_oom_kill": 0,
+          "delta_zswpout": 669009,
+          "delta_pswpout": 0,
+          "host": {
+            "memory_current_mib": 512.19,
+            "memory_peak_mib": 1721.87,
+            "memory_swap_current_mib": 1987.71,
+            "memory_swap_peak_mib": 1991.63,
+            "memory_zswap_current_mib": 389.23,
+            "vmm_rss_mib": 111.62,
+            "vmm_numa_mib": {
+              "N1": 110.54
+            },
+            "stat_mib": {
+              "anon": 108.24,
+              "file": 0.0,
+              "shmem": 0.0,
+              "kernel": 398.67,
+              "slab_reclaimable": 0.11,
+              "slab_unreclaimable": 0.46,
+              "pagetables": 4.18,
+              "zswap": 389.23,
+              "zswapped": 1842.45
+            },
+            "paging_counts": {
+              "pswpin": 0,
+              "pswpout": 0,
+              "zswpin": 271284,
+              "zswpout": 751564,
+              "zswpwb": 0,
+              "pgfault": 841371,
+              "pgmajfault": 185729
+            },
+            "memory_events": {
+              "low": 0,
+              "high": 7100,
+              "max": 0,
+              "oom": 0,
+              "oom_kill": 0,
+              "oom_group_kill": 0
+            },
+            "swap_events": {
+              "high": 0,
+              "max": 0,
+              "fail": 0
+            }
+          },
+          "guest": {
+            "mem_total_mib": 3980.56,
+            "mem_free_mib": 2028.6,
+            "mem_avail_mib": 2048.13,
+            "cached_mib": 54.6,
+            "swap_total_mib": 0.0,
+            "oom_kill": 0,
+            "reporting_pages": -1,
+            "helper": {
+              "phase": "bursted",
+              "burst_mib": 1536,
+              "burst_s": 23.588,
+              "checksum": 0
+            },
+            "ssh_rtt_s": 0.5161
+          }
+        }
+      }
+    }
+  ]
+}

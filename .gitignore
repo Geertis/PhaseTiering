@@ -1,0 +1,29 @@
+# Build outputs & compiled binaries
+build/
+*.so
+*.o
+*.a
+src/guest/pt_v34_guest_agent
+src/guest/pt_v32_guest_agent
+src/guest/v33_burst
+
+# Large VM kernels & disk images (rebuilt via Makefile / kernel/ scripts)
+vmlinux*.bin
+*.qcow2
+*.ext4
+*.img
+*.raw
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Local runtime scratch & logs
+scratch/
+*.log
+*.pid
+*.sock
+.DS_Store

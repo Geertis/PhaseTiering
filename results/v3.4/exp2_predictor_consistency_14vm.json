@@ -1,0 +1,189 @@
+{
+  "n_sandboxes": 14,
+  "total_gt_windows": 8346,
+  "total_matched_1e_12": 8346,
+  "total_exact_bit_zero": 8346,
+  "consistency_pct": 100.0,
+  "max_abs_diff_1s_mib": 0.0,
+  "max_abs_diff_5s_mib": 0.0,
+  "max_abs_diff_charge_mib": 0.0,
+  "cold_build": {
+    "source": "cold_build",
+    "load_ms": 1537.03,
+    "meta_sha": "d6327129ec44c6e6522090454f8e9855691e28a6c562fe8c767de63c99059d14",
+    "mem_mib": {
+      "Rss": 44.25,
+      "Pss": 32.85,
+      "Anonymous": 25.38,
+      "Private_Dirty": 25.38
+    }
+  },
+  "warm_cache_load": {
+    "source": "cold_build",
+    "load_ms": 1537.82,
+    "meta_sha": "d6327129ec44c6e6522090454f8e9855691e28a6c562fe8c767de63c99059d14",
+    "mem_mib": {
+      "Rss": 48.04,
+      "Pss": 36.62,
+      "Anonymous": 29.16,
+      "Private_Dirty": 29.16
+    }
+  },
+  "mem_14_slots_loaded_mib": {
+    "Rss": 129.28,
+    "Pss": 118.02,
+    "Anonymous": 109.66,
+    "Private_Dirty": 109.66
+  },
+  "mem_14_slots_trimmed_mib": {
+    "Rss": 70.61,
+    "Pss": 59.35,
+    "Anonymous": 51.0,
+    "Private_Dirty": 51.0
+  },
+  "replay_14_wall_s": 85.579,
+  "unified_total_cpu_s": 84.913,
+  "legacy_14_worker_infer_cpu_s": 67.727,
+  "per_slot": [
+    {
+      "slot": "slot-0",
+      "gt_windows": 347,
+      "unified_windows": 349,
+      "matched_windows": 347,
+      "exact_zero_diff": 347,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-1",
+      "gt_windows": 928,
+      "unified_windows": 931,
+      "matched_windows": 928,
+      "exact_zero_diff": 928,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-2",
+      "gt_windows": 403,
+      "unified_windows": 405,
+      "matched_windows": 403,
+      "exact_zero_diff": 403,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-3",
+      "gt_windows": 711,
+      "unified_windows": 713,
+      "matched_windows": 711,
+      "exact_zero_diff": 711,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-4",
+      "gt_windows": 336,
+      "unified_windows": 339,
+      "matched_windows": 336,
+      "exact_zero_diff": 336,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-5",
+      "gt_windows": 917,
+      "unified_windows": 919,
+      "matched_windows": 917,
+      "exact_zero_diff": 917,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-6",
+      "gt_windows": 409,
+      "unified_windows": 411,
+      "matched_windows": 409,
+      "exact_zero_diff": 409,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-7",
+      "gt_windows": 711,
+      "unified_windows": 713,
+      "matched_windows": 711,
+      "exact_zero_diff": 711,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-8",
+      "gt_windows": 330,
+      "unified_windows": 332,
+      "matched_windows": 330,
+      "exact_zero_diff": 330,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-9",
+      "gt_windows": 914,
+      "unified_windows": 916,
+      "matched_windows": 914,
+      "exact_zero_diff": 914,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-10",
+      "gt_windows": 386,
+      "unified_windows": 388,
+      "matched_windows": 386,
+      "exact_zero_diff": 386,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-11",
+      "gt_windows": 711,
+      "unified_windows": 713,
+      "matched_windows": 711,
+      "exact_zero_diff": 711,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-12",
+      "gt_windows": 333,
+      "unified_windows": 336,
+      "matched_windows": 333,
+      "exact_zero_diff": 333,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    },
+    {
+      "slot": "slot-13",
+      "gt_windows": 910,
+      "unified_windows": 912,
+      "matched_windows": 910,
+      "exact_zero_diff": 910,
+      "missing": 0,
+      "max_abs_diff_1s_mib": 0.0,
+      "max_abs_diff_5s_mib": 0.0
+    }
+  ]
+}

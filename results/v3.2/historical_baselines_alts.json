@@ -1,0 +1,234 @@
+{
+  "ample": {
+    "blocks": 5,
+    "parent_dram_gib_s_mean": 5826.79,
+    "dram_saved_gib_s": 0.0,
+    "parent_peak_mib_mean": 10670.8,
+    "parent_mean_mib": 5750.5,
+    "guest_pswpout_mean": 0,
+    "guest_pswpin_mean": 0,
+    "guest_pgmajfault_mean": 7246.0,
+    "rwr_swap": 0.0,
+    "pcps_swap_kpages_per_gibs": null,
+    "mean_e2e_s": 554.82,
+    "mean_tool_p99_s": 31.496,
+    "per_case": {
+      "dask": {
+        "e2e_mean": 265.8,
+        "p99_mean": 7.558,
+        "pswpout_mean": 0,
+        "pswpin_mean": 0,
+        "pgmajfault_mean": 1601.0
+      },
+      "numba": {
+        "e2e_mean": 835.39,
+        "p99_mean": 114.782,
+        "pswpout_mean": 0,
+        "pswpin_mean": 0,
+        "pgmajfault_mean": 2685.0
+      },
+      "pydicom": {
+        "e2e_mean": 393.8,
+        "p99_mean": 2.994,
+        "pswpout_mean": 0,
+        "pswpin_mean": 0,
+        "pgmajfault_mean": 1481.0
+      },
+      "streamlink": {
+        "e2e_mean": 724.27,
+        "p99_mean": 0.648,
+        "pswpout_mean": 0,
+        "pswpin_mean": 0,
+        "pgmajfault_mean": 1479.0
+      }
+    }
+  },
+  "pressure": {
+    "blocks": 5,
+    "parent_dram_gib_s_mean": 2459.96,
+    "dram_saved_gib_s": 3366.82,
+    "parent_peak_mib_mean": 3660.0,
+    "parent_mean_mib": 2332.6,
+    "guest_pswpout_mean": 2985155.0,
+    "guest_pswpin_mean": 2127450.0,
+    "guest_pgmajfault_mean": 675046.0,
+    "rwr_swap": 0.7127,
+    "pcps_swap_kpages_per_gibs": 1.519,
+    "mean_e2e_s": 582.8,
+    "mean_tool_p99_s": 36.742,
+    "per_case": {
+      "dask": {
+        "e2e_mean": 313.68,
+        "p99_mean": 15.345,
+        "pswpout_mean": 1680245.0,
+        "pswpin_mean": 1706076.0,
+        "pgmajfault_mean": 306857.0
+      },
+      "numba": {
+        "e2e_mean": 889.72,
+        "p99_mean": 124.819,
+        "pswpout_mean": 393499.0,
+        "pswpin_mean": 389397,
+        "pgmajfault_mean": 338095
+      },
+      "pydicom": {
+        "e2e_mean": 403.21,
+        "p99_mean": 6.109,
+        "pswpout_mean": 897875,
+        "pswpin_mean": 29397,
+        "pgmajfault_mean": 25919.0
+      },
+      "streamlink": {
+        "e2e_mean": 724.57,
+        "p99_mean": 0.696,
+        "pswpout_mean": 13535,
+        "pswpin_mean": 2581.0,
+        "pgmajfault_mean": 4175.0
+      }
+    }
+  },
+  "static": {
+    "blocks": 5,
+    "parent_dram_gib_s_mean": 2683.16,
+    "dram_saved_gib_s": 3143.62,
+    "parent_peak_mib_mean": 4635.3,
+    "parent_mean_mib": 2665.1,
+    "guest_pswpout_mean": 1733303.0,
+    "guest_pswpin_mean": 779703.0,
+    "guest_pgmajfault_mean": 165272,
+    "rwr_swap": 0.4498,
+    "pcps_swap_kpages_per_gibs": 0.799,
+    "mean_e2e_s": 562.59,
+    "mean_tool_p99_s": 33.171,
+    "per_case": {
+      "dask": {
+        "e2e_mean": 287.3,
+        "p99_mean": 11.292,
+        "pswpout_mean": 860454.0,
+        "pswpin_mean": 755963.0,
+        "pgmajfault_mean": 139171.0
+      },
+      "numba": {
+        "e2e_mean": 836.92,
+        "p99_mean": 114.99,
+        "pswpout_mean": 14507,
+        "pswpin_mean": 4140.0,
+        "pgmajfault_mean": 6425.0
+      },
+      "pydicom": {
+        "e2e_mean": 401.86,
+        "p99_mean": 5.754,
+        "pswpout_mean": 856692,
+        "pswpin_mean": 19555.0,
+        "pgmajfault_mean": 18024.0
+      },
+      "streamlink": {
+        "e2e_mean": 724.29,
+        "p99_mean": 0.648,
+        "pswpout_mean": 1649.0,
+        "pswpin_mean": 45.0,
+        "pgmajfault_mean": 1652
+      }
+    }
+  },
+  "v21": {
+    "blocks": 5,
+    "parent_dram_gib_s_mean": 2521.44,
+    "dram_saved_gib_s": 3305.35,
+    "parent_peak_mib_mean": 5373.9,
+    "parent_mean_mib": 2435.0,
+    "guest_pswpout_mean": 453552.0,
+    "guest_pswpin_mean": 27317.0,
+    "guest_pgmajfault_mean": 48609.0,
+    "rwr_swap": 0.0602,
+    "pcps_swap_kpages_per_gibs": 0.145,
+    "mean_e2e_s": 575.99,
+    "mean_tool_p99_s": 32.746,
+    "per_case": {
+      "dask": {
+        "e2e_mean": 282.44,
+        "p99_mean": 8.188,
+        "pswpout_mean": 9781.0,
+        "pswpin_mean": 1782.0,
+        "pgmajfault_mean": 4323.0
+      },
+      "numba": {
+        "e2e_mean": 871.81,
+        "p99_mean": 116.458,
+        "pswpout_mean": 13416.0,
+        "pswpin_mean": 5326,
+        "pgmajfault_mean": 23606.0
+      },
+      "pydicom": {
+        "e2e_mean": 411.99,
+        "p99_mean": 5.251,
+        "pswpout_mean": 421507.0,
+        "pswpin_mean": 19077.0,
+        "pgmajfault_mean": 17654.0
+      },
+      "streamlink": {
+        "e2e_mean": 737.71,
+        "p99_mean": 1.088,
+        "pswpout_mean": 8847.0,
+        "pswpin_mean": 1131,
+        "pgmajfault_mean": 3027.0
+      }
+    }
+  },
+  "v22": {
+    "blocks": 5,
+    "parent_dram_gib_s_mean": 2971.06,
+    "dram_saved_gib_s": 2855.73,
+    "parent_peak_mib_mean": 6132.9,
+    "parent_mean_mib": 2884.9,
+    "guest_pswpout_mean": 834895.0,
+    "guest_pswpin_mean": 271543.0,
+    "guest_pgmajfault_mean": 202839.0,
+    "rwr_swap": 0.3252,
+    "pcps_swap_kpages_per_gibs": 0.387,
+    "mean_e2e_s": 566.8,
+    "mean_tool_p99_s": 33.195,
+    "per_case": {
+      "dask": {
+        "e2e_mean": 275.89,
+        "p99_mean": 9.154,
+        "pswpout_mean": 118660,
+        "pswpin_mean": 107211.0,
+        "pgmajfault_mean": 39674
+      },
+      "numba": {
+        "e2e_mean": 862.55,
+        "p99_mean": 116.645,
+        "pswpout_mean": 159662.0,
+        "pswpin_mean": 131378.0,
+        "pgmajfault_mean": 133903.0
+      },
+      "pydicom": {
+        "e2e_mean": 404.02,
+        "p99_mean": 6.209,
+        "pswpout_mean": 541806.0,
+        "pswpin_mean": 29309.0,
+        "pgmajfault_mean": 24524.0
+      },
+      "streamlink": {
+        "e2e_mean": 724.76,
+        "p99_mean": 0.773,
+        "pswpout_mean": 14767.0,
+        "pswpin_mean": 3646.0,
+        "pgmajfault_mean": 4738.0
+      }
+    }
+  },
+  "v31_6gib_ref": {
+    "parent_dram_gib_s": 775.94,
+    "dram_saved_vs_hist_ample_gib_s": 5050.85,
+    "parent_peak_mib": 5014.21,
+    "parent_mean_mib": 924.4,
+    "zswpout": 3006638,
+    "zswpin": 2427225,
+    "rwr": 0.8073,
+    "pcps_kpages_per_gibs": 1.076,
+    "mean_e2e_s": 558.675,
+    "mean_tool_p99_s": 31.52
+  }
+}

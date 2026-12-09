@@ -1,0 +1,100 @@
+{
+  "gpa_hva_zones": [
+    {
+      "gpa_lo": "0x0",
+      "gpa_hi": "0xc0000000",
+      "hva_lo": "0x7f5ccc800000",
+      "size_gib": 3.0
+    },
+    {
+      "gpa_lo": "0x100000000",
+      "gpa_hi": "0x1c0000000",
+      "hva_lo": "0x7f5d8c800000",
+      "size_gib": 3.0
+    }
+  ],
+  "guest_kpage_info": {
+    "has_kpageflags": true,
+    "has_kpagecgroup": true,
+    "ram_pfn_ranges": [
+      [
+        1,
+        160
+      ],
+      [
+        256,
+        786432
+      ],
+      [
+        1048576,
+        1835008
+      ]
+    ],
+    "workload_cg_ino": 2939,
+    "scan_sampled_s": 0.2033,
+    "breakdown_mib": {
+      "buddy_free": 5507.38,
+      "slab": 35.25,
+      "anon_active": 0.12,
+      "anon_inactive": 298.12,
+      "file_active": 39.31,
+      "file_inactive": 51.25,
+      "other_kernel": 212.19,
+      "workload_cg_pages": 263.44
+    }
+  },
+  "cold_buf": {
+    "present_pages": 32768,
+    "gpa_ranges": 4,
+    "hva_ranges": 4
+  },
+  "hot_buf": {
+    "present_pages": 32768,
+    "gpa_ranges": 1,
+    "hva_ranges": 1
+  },
+  "process_madvise_pageout_cold": {
+    "advice": 21,
+    "ranges_in": 4,
+    "syscalls": 1,
+    "requested_mib": 128.0,
+    "advised_mib": 128.0,
+    "elapsed_s": 0.0001,
+    "errors": []
+  },
+  "cg_before_evict": {
+    "current_mib": 647.57,
+    "zswap_mib": 0.0,
+    "swap_mib": 0.0,
+    "zswpout": 0,
+    "zswpin": 0,
+    "pswpout": 0,
+    "pswpin": 0
+  },
+  "cg_after_evict": {
+    "current_mib": 647.57,
+    "zswap_mib": 0.0,
+    "swap_mib": 0.0,
+    "zswpout": 0,
+    "zswpin": 0,
+    "pswpout": 0,
+    "pswpin": 0
+  },
+  "evict_delta": {
+    "dram_drop_mib": 0.0,
+    "zswap_gain_mib": 0.0,
+    "swap_gain_mib": 0.0,
+    "zswpout_pages": 0,
+    "pswpout_pages": 0
+  },
+  "touch_hot_result": {
+    "touch_s": 0.0057,
+    "delta_zswpin_pages": 0,
+    "delta_pswpin_pages": 0
+  },
+  "touch_cold_result": {
+    "touch_s": 0.0045,
+    "delta_zswpin_pages": 0,
+    "delta_pswpin_pages": 0
+  }
+}

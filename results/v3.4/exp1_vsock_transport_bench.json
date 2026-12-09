@@ -1,0 +1,85 @@
+{
+  "guest_uname": "6.10.0-demeter-v77-ssd",
+  "boot_s": 2.41,
+  "demeter_balloon_compat": "PhaseTieing_balloon    28672  0\n0",
+  "ssh_exec_rtt": {
+    "n": 30,
+    "min_ms": 218.9188,
+    "p50_ms": 226.021,
+    "mean_ms": 226.0079,
+    "p95_ms": 231.9865,
+    "p99_ms": 233.9434,
+    "max_ms": 233.9434
+  },
+  "ssh_pipe_rtt": {
+    "n": 200,
+    "min_ms": 0.0751,
+    "p50_ms": 0.0841,
+    "mean_ms": 0.0862,
+    "p95_ms": 0.0997,
+    "p99_ms": 0.1095,
+    "max_ms": 0.2064
+  },
+  "tcp_tap_ping_rtt": {
+    "n": 500,
+    "min_ms": 0.0344,
+    "p50_ms": 0.046,
+    "mean_ms": 0.0474,
+    "p95_ms": 0.0555,
+    "p99_ms": 0.0999,
+    "max_ms": 0.1919
+  },
+  "tcp_tap_diag_rtt": {
+    "n": 200,
+    "min_ms": 0.0984,
+    "p50_ms": 0.1101,
+    "mean_ms": 0.1109,
+    "p95_ms": 0.1276,
+    "p99_ms": 0.1316,
+    "max_ms": 0.1362
+  },
+  "tcp_tap_scan_rtt": {
+    "n": 20,
+    "min_ms": 73.9863,
+    "p50_ms": 76.3447,
+    "mean_ms": 76.3031,
+    "p95_ms": 78.8603,
+    "p99_ms": 78.8603,
+    "max_ms": 78.8603,
+    "last_hdr": "HINTS 5261 92262 75456 0 16806 0 77579"
+  },
+  "vsock_ping_rtt": {
+    "n": 500,
+    "min_ms": 0.0464,
+    "p50_ms": 0.0522,
+    "mean_ms": 0.0568,
+    "p95_ms": 0.0602,
+    "p99_ms": 0.2876,
+    "max_ms": 0.7645
+  },
+  "vsock_diag_rtt": {
+    "n": 200,
+    "min_ms": 0.1142,
+    "p50_ms": 0.1256,
+    "mean_ms": 0.1252,
+    "p95_ms": 0.1382,
+    "p99_ms": 0.143,
+    "max_ms": 0.1954
+  },
+  "vsock_scan_rtt": {
+    "n": 20,
+    "min_ms": 70.4059,
+    "p50_ms": 75.5009,
+    "mean_ms": 74.7769,
+    "p95_ms": 81.3492,
+    "p99_ms": 81.3492,
+    "max_ms": 81.3492,
+    "last_hdr": "HINTS 5069 86280 69649 0 16631 0 71074"
+  },
+  "vsock_speedup_vs_ssh_exec_p50": 4329.9,
+  "vsock_speedup_vs_ssh_pipe_p50": 1.61,
+  "vsock_speedup_vs_tcp_p50": 0.88,
+  "sample_diag": "DIAG 13664397854 0 0 0 0 0 0 0",
+  "readfile_ok": false,
+  "vsock_poweroff_ok": true
+}

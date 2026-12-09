@@ -1,0 +1,3 @@
+# Minimal runtime dependency for the unified host control plane (pt_v34_shared_predictor.py).
+# Offline training libraries (sklearn / scipy / pandas) are intentionally NOT required at runtime.
+numpy>=1.24
