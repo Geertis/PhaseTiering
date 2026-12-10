@@ -26,6 +26,12 @@ V34_DIR = Path(os.environ.get("PHASETIERING_V34_OUT", str(REPO_ROOT / "results" 
 if str(HOST_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(HOST_SRC_DIR))
 
+from fd_limits import (  # noqa: E402
+    InsufficientFDLimitError,
+    ensure_fd_limit,
+    format_fd_preflight_summary,
+)
+
 DAEMON = HOST_SRC_DIR / "pt_v34_daemon.py"
 VENV_PY = os.environ.get("PHASETIERING_PYTHON", sys.executable)
 WORK_BASE = Path(os.environ.get("PHASETIERING_WORK_BASE", "/var/tmp/geerties-pt-v34"))
@@ -84,6 +90,9 @@ def run_scoped(argv: tuple[str, ...]) -> int:
     mode = parse_flag(argv, "--mode")
     n_vms = int(parse_flag(argv, "--n-vms", "4"))
 
+    fd_info = ensure_fd_limit(n_vms, boot_wave_size=1, reclaim_workers=4)
+    print(format_fd_preflight_summary(fd_info), flush=True)
+
     # Stage disposable disks OUTSIDE cgroup so cp/mount file cache never charges control_cg!
     work_dir = WORK_BASE / tag
     if work_dir.exists():
@@ -95,7 +104,7 @@ def run_scoped(argv: tuple[str, ...]) -> int:
             "import sys; from pathlib import Path; sys.path.insert(0, %r); "
             "from pt_v34_daemon import load_specs, prepare_disks_v34; "
             "specs, _ = load_specs(%r, %d); prepare_disks_v34(Path(%r), specs)"
-            % (str(V34_DIR), mode, n_vms, str(work_dir)),
+            % (str(HOST_SRC_DIR), mode, n_vms, str(work_dir)),
         ],
         check=True,
     )
@@ -137,7 +146,11 @@ def main() -> int:
             print(f"[{idx}/{len(runs)}] SKIP already completed: {tag}", flush=True)
             continue
         print(f"\n[{idx}/{len(runs)}] LAUNCHING {tag} ...", flush=True)
-        rc = run_scoped(argv)
+        try:
+            rc = run_scoped(argv)
+        except InsufficientFDLimitError as exc:
+            print(f"[{idx}/{len(runs)}] PREFLIGHT FAILED {tag}: {exc}", file=sys.stderr, flush=True)
+            return 2
         if rc != 0:
             print(f"[{idx}/{len(runs)}] FAILED {tag} rc={rc}", flush=True)
             return rc

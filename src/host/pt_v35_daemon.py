@@ -65,14 +65,20 @@ from pt_v34_daemon import (  # noqa: E402
     ROOT_VSOCK_BASE,
     VSOCK_PORT,
     HostVMHelper,
+    InsufficientFDLimitError,
     VsockMuxClient,
     apply_host_pageout,
     build_replay_script,
     ch_api_put,
     cleanup_cgroup,
     configure_zswap,
+    count_open_fds,
+    default_auto_raise_nofile,
+    default_target_nofile,
     discover_gpa_hva_zones,
     emergency_reclaim_slot,
+    ensure_fd_limit,
+    format_fd_preflight_summary,
     libc,
     paging_delta,
     pause_slot,
@@ -305,6 +311,19 @@ def compute_adaptive_t_park(parent_ratio_high: float, base_t_park: float) -> flo
 def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
     specs, rel_interval = load_v35_specs(args.suite, args.n_vms, args.stagger_s)
     n = len(specs)
+    wave_size = max(1, args.boot_wave_size)
+    fd_info = ensure_fd_limit(
+        n,
+        boot_wave_size=wave_size,
+        reclaim_workers=6,
+        target_nofile=getattr(args, "limit_nofile", None),
+        auto_raise=(
+            not args.no_auto_raise_nofile
+            if hasattr(args, "no_auto_raise_nofile")
+            else None
+        ),
+    )
+    print(format_fd_preflight_summary(fd_info), flush=True)
     assert n <= len(NUMA1_CPU_PAIRS), f"n={n} exceeds {len(NUMA1_CPU_PAIRS)} NUMA-1 CPU pairs"
 
     is_three_state = (args.residency_mode == "three-state")
@@ -394,7 +413,6 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         # Wave-Staggered Zero-SSH Boot + Immediate Park (eliminates multi-VM boot-spike wall!)
         t_boot_start = time.monotonic()
         boot_peak_observed_mib = 0.0
-        wave_size = max(1, args.boot_wave_size)
 
         for wave_start in range(0, n, wave_size):
             wave_end = min(n, wave_start + wave_size)
@@ -416,7 +434,6 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 api_sock = sdir / "ch.sock"
                 vsock_sock = sdir / "vsock.sock"
                 vm_log_path = sdir / "vm.log"
-                vm_log = vm_log_path.open("w")
                 disk_args = [f"path={disks[i]['root']}"]
                 if disks[i]["workload"] is not None:
                     disk_args.append(f"path={disks[i]['workload']},direct=on")
@@ -448,7 +465,8 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
 
                 env = os.environ.copy()
                 env["DEMETER_REPORTING_RECEIPTS"] = "1"
-                proc = subprocess.Popen(ch_cmd, stdout=vm_log, stderr=subprocess.STDOUT, preexec_fn=enter_vm, env=env)
+                with vm_log_path.open("w") as vm_log:
+                    proc = subprocess.Popen(ch_cmd, stdout=vm_log, stderr=subprocess.STDOUT, preexec_fn=enter_vm, env=env)
                 slot = {
                     "lane": i,
                     "spec": sp,
@@ -458,7 +476,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     "proc": proc,
                     "api_sock": api_sock,
                     "vsock_sock": vsock_sock,
-                    "vm_log": vm_log,
+                    "vm_log": None,
                     "vm_log_path": vm_log_path,
                     "mux": VsockMuxClient(i, vsock_sock, VSOCK_PORT),
                     "pred_slot": SandboxPredictorSlot(f"slot-{i}", phase_source="agent"),
@@ -600,7 +618,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         epoll_wakeups = 0
         parent_ratio_high = 0.0
         ctrl_procs_list = [int(x) for x in (control_cg / "cgroup.procs").read_text().split() if x.isdigit()]
-        open_fds_steady = len(os.listdir("/proc/self/fd"))
+        open_fds_steady = max(0, count_open_fds())
 
         while not all(s["retired"] for s in slots):
             now = time.monotonic()
@@ -777,6 +795,12 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         if s["pm"] is not None:
                             s["pm"].close()
                             s["pm"] = None
+                        if s["mux"].sock is not None:
+                            try:
+                                selector.unregister(s["mux"].sock)
+                            except Exception:
+                                pass
+                        s["mux"].close()
                         try:
                             (s["cg"] / "memory.low").write_text("0")
                         except OSError:
@@ -1176,6 +1200,9 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             "control_plane": {
                 "host_ctrl_processes": len(ctrl_procs_list),
                 "open_fds_steady": open_fds_steady,
+                "rlimit_nofile_soft": fd_info["effective_soft"],
+                "rlimit_nofile_hard": fd_info["effective_hard"],
+                "estimated_required_fds": fd_info["required_fds"],
                 "control_cg_steady_mib": round(ctrl_final["current_bytes"] / MIB, 2),
                 "control_cg_peak_mib": round(ctrl_final["peak_bytes"] / MIB, 2),
                 "daemon_smaps_steady_mib": self_mem_final,
@@ -1217,7 +1244,8 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             except Exception:
                 pass
             try:
-                s["vm_log"].close()
+                if s.get("vm_log") is not None:
+                    s["vm_log"].close()
             except Exception:
                 pass
         try:
@@ -1255,10 +1283,16 @@ def main() -> int:
     p.add_argument("--boot-wave-size", type=int, default=4)
     p.add_argument("--prepared-work-dir", type=str, default="")
     p.add_argument("--tag", type=str, default="")
+    p.add_argument("--limit-nofile", type=int, default=default_target_nofile())
+    p.add_argument("--no-auto-raise-nofile", action="store_true", default=not default_auto_raise_nofile())
     args = p.parse_args()
     V35_DIR.mkdir(parents=True, exist_ok=True)
     WORK_BASE.mkdir(parents=True, exist_ok=True)
-    run_v35_daemon(args)
+    try:
+        run_v35_daemon(args)
+    except InsufficientFDLimitError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

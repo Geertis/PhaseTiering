@@ -20,6 +20,15 @@ import time
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOST_SRC_DIR = REPO_ROOT / "src" / "host"
 V35_DIR = Path(os.environ.get("PHASETIERING_V35_OUT", str(REPO_ROOT / "results" / "v3.5")))
+if str(HOST_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(HOST_SRC_DIR))
+
+from fd_limits import (  # noqa: E402
+    InsufficientFDLimitError,
+    ensure_fd_limit,
+    format_fd_preflight_summary,
+)
+
 DAEMON = HOST_SRC_DIR / "pt_v35_daemon.py"
 VENV_PY = os.environ.get("PHASETIERING_PYTHON", sys.executable)
 WORK_BASE = Path(os.environ.get("PHASETIERING_WORK_BASE", "/var/tmp/geerties-pt-v35"))
@@ -84,6 +93,10 @@ def run_scoped(argv: tuple[str, ...]) -> int:
     tag = parse_flag(argv, "--tag")
     suite = parse_flag(argv, "--suite")
     n_vms = int(parse_flag(argv, "--n-vms", "8"))
+    boot_wave_size = int(parse_flag(argv, "--boot-wave-size", "4"))
+
+    fd_info = ensure_fd_limit(n_vms, boot_wave_size=boot_wave_size, reclaim_workers=6)
+    print(format_fd_preflight_summary(fd_info), flush=True)
 
     # Stage disposable disks OUTSIDE cgroup so cp/mount file cache never charges control_cg!
     work_dir = WORK_BASE / tag
@@ -138,7 +151,11 @@ def main() -> int:
             print(f"[{idx}/{len(runs)}] SKIP already completed: {tag}", flush=True)
             continue
         print(f"\n[{idx}/{len(runs)}] LAUNCHING {tag} ...", flush=True)
-        rc = run_scoped(argv)
+        try:
+            rc = run_scoped(argv)
+        except InsufficientFDLimitError as exc:
+            print(f"[{idx}/{len(runs)}] PREFLIGHT FAILED {tag}: {exc}", file=sys.stderr, flush=True)
+            return 2
         if rc != 0:
             print(f"[{idx}/{len(runs)}] FAILED {tag} rc={rc}", flush=True)
             return rc

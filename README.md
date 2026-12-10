@@ -53,6 +53,7 @@ PhaseTiering-v3/
 │   ├── host/
 │   │   ├── pt_v35_daemon.py           # [主系统] v3.5 单进程统一控制面 + 三态驻留 + 零 OOM 治理 + 波次启动
 │   │   ├── pt_v34_daemon.py           # [底座] v3.4 单进程 epoll + virtio-vsock 多路复用与语义回收原语
+│   │   ├── fd_limits.py               # 启动前文件描述符用量估算、RLIMIT_NOFILE 自动提限与生效软上限校验
 │   │   ├── pt_v34_shared_predictor.py # 共享只读 FrozenProfile v1.6.3 加载器（懒隔离离线依赖）
 │   │   └── libhost_pm.c               # 宿主机 GPA->HVA pagemap 翻译与 process_madvise(MADV_PAGEOUT) 库
 │   ├── guest/
@@ -123,6 +124,8 @@ sudo python3 experiments/v3.5_three_state_density/run_v35_matrix.py --matrix exp
 - `PHASETIERING_ROOT_QCOW2`：零 SSH 客户机基础镜像路径
 - `PHASETIERING_WORK_BASE`：临时槽位磁盘与 socket 运行目录（默认 `/var/tmp/geerties-pt-v35`）
 - `PHASETIERING_V35_OUT`：实验 JSON 输出目录（默认 `results/v3.5`）
+- `PHASETIERING_LIMIT_NOFILE`：启动前尝试提升并校验的目标文件描述符软上限（默认 `65536`；也可通过 `--limit-nofile` 指定）
+- `PHASETIERING_AUTO_RAISE_NOFILE`：设为 `0` 时仅校验当前实际生效的 `RLIMIT_NOFILE` 而不自动调用 `setrlimit`（默认 `1`）
 
 ---
 
@@ -131,3 +134,4 @@ sudo python3 experiments/v3.5_three_state_density/run_v35_matrix.py --matrix exp
 - **宿主机内核**：Linux `6.10+`（cgroup v2、KVM/EPT、`zswap` + `zstd`、`process_madvise(MADV_PAGEOUT)`）
 - **VMM**：Cloud Hypervisor（支持 `--balloon free_page_reporting=on`、`--vsock` 与 HTTP `vm.pause` / `vm.resume` API）
 - **慢层介质**：宿主机本地 NVMe SSD Swap（生产建议 Swap 容量显著大于 DRAM 池以充分释放 `COLD-PARKED` 超售倍率）
+- **文件描述符上限（高并发必填）**：控制面为每台活跃虚拟机持久持有 `3` 个 FD（`vsock` 连接、`/proc/<pid>/pagemap`、`pidfd`；父进程在拉起 VMM 后立即关闭 `vm.log` 句柄）。systemd 服务或受限容器默认 `1024` 软上限会在 ~250–330 台并发时触发 `pidfd_open()` `Errno 24 (EMFILE)`，建议在服务单元显式配置 `LimitNOFILE=65536`（或 `ulimit -n 65536`）。控制面启动前会自动按目标并发估算描述符需求、尝试提升 `RLIMIT_NOFILE` 并复核实际生效软上限；若受硬上限或权限限制无法满足，将直接中止并报告所需最小/推荐上限（也可通过 `python3 src/host/fd_limits.py --n-vms 330` 独立预检）。

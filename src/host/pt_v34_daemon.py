@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import Future, ThreadPoolExecutor
 import ctypes
+import errno
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,18 @@ V34_DIR = Path(os.environ.get("PHASETIERING_V34_OUT", str(REPO_ROOT / "results" 
 if str(HOST_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(HOST_SRC_DIR))
 
+from fd_limits import (  # noqa: E402
+    DEFAULT_TARGET_NOFILE,
+    InsufficientFDLimitError,
+    PERSISTENT_FDS_PER_VM,
+    count_open_fds,
+    default_auto_raise_nofile,
+    default_target_nofile,
+    ensure_fd_limit,
+    estimate_fd_requirement,
+    format_emfile_hint,
+    format_fd_preflight_summary,
+)
 from pt_v34_shared_predictor import (  # noqa: E402
     DEFAULT_CACHE,
     DEFAULT_FREEZE,
@@ -321,10 +334,26 @@ class HostVMHelper:
         self.z_gpa_lo = (ctypes.c_uint64 * self.n_zones)(*[z[0] for z in zones])
         self.z_gpa_hi = (ctypes.c_uint64 * self.n_zones)(*[z[1] for z in zones])
         self.z_hva_lo = (ctypes.c_uint64 * self.n_zones)(*[z[2] for z in zones])
-        self.pm_fd = os.open(f"/proc/{vmm_pid}/pagemap", os.O_RDONLY)
-        self.pidfd = int(libc.syscall(SYS_PIDFD_OPEN, vmm_pid, 0))
-        if self.pidfd < 0:
-            raise OSError(ctypes.get_errno(), f"pidfd_open({vmm_pid}) failed")
+        self.pm_fd = -1
+        self.pidfd = -1
+        try:
+            self.pm_fd = os.open(f"/proc/{vmm_pid}/pagemap", os.O_RDONLY)
+        except OSError as exc:
+            if exc.errno == errno.EMFILE:
+                raise OSError(
+                    errno.EMFILE,
+                    format_emfile_hint(f"open(/proc/{vmm_pid}/pagemap) failed"),
+                ) from exc
+            raise
+        ctypes.set_errno(0)
+        pidfd = int(libc.syscall(SYS_PIDFD_OPEN, ctypes.c_int(vmm_pid), ctypes.c_uint(0)))
+        if pidfd < 0:
+            err = ctypes.get_errno()
+            self.close()
+            if err == errno.EMFILE:
+                raise OSError(err, format_emfile_hint(f"pidfd_open({vmm_pid}) failed"))
+            raise OSError(err, f"pidfd_open({vmm_pid}) failed: {os.strerror(err)}")
+        self.pidfd = pidfd
         self.prot_cur_bm = (ctypes.c_uint8 * self.bm_bytes)()
         self.prot_prev_bm = (ctypes.c_uint8 * self.bm_bytes)()
         self.prot_epoch = 0
@@ -332,15 +361,37 @@ class HostVMHelper:
         self._prot_lock = threading.Lock()
 
     def close(self) -> None:
-        if self.pm_fd >= 0:
-            os.close(self.pm_fd)
+        pm_fd = getattr(self, "pm_fd", -1)
+        if pm_fd >= 0:
             self.pm_fd = -1
-        if self.pidfd >= 0:
-            os.close(self.pidfd)
+            try:
+                os.close(pm_fd)
+            except OSError:
+                pass
+        pidfd = getattr(self, "pidfd", -1)
+        if pidfd >= 0:
             self.pidfd = -1
+            try:
+                os.close(pidfd)
+            except OSError:
+                pass
+
+    def __enter__(self) -> HostVMHelper:
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def snapshot_present(self) -> tuple[ctypes.Array, int]:
         bm = (ctypes.c_uint8 * self.bm_bytes)()
+        if self.pm_fd < 0:
+            return bm, 0
         cnt = int(libpm.pm_snapshot_present(
             self.pm_fd, self.z_gpa_lo, self.z_gpa_hi, self.z_hva_lo,
             self.n_zones, ctypes.byref(bm), ctypes.c_uint64(self.max_pfn),
@@ -446,7 +497,15 @@ class VsockMuxClient:
         while time.monotonic() < deadline:
             if proc is not None and proc.poll() is not None:
                 raise RuntimeError(f"slot-{self.lane} VMM exited during boot rc={proc.returncode}")
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            except OSError as exc:
+                if exc.errno == errno.EMFILE:
+                    raise OSError(
+                        errno.EMFILE,
+                        format_emfile_hint(f"slot-{self.lane} vsock socket() failed"),
+                    ) from exc
+                raise
             s.settimeout(1.5)
             try:
                 s.connect(str(self.sock_path))
@@ -800,6 +859,18 @@ def paging_delta(end_stat: dict[str, int], start_stat: dict[str, int]) -> dict[s
 def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
     specs, rel_interval = load_specs(args.mode, args.n_vms)
     n = len(specs)
+    fd_info = ensure_fd_limit(
+        n,
+        boot_wave_size=1,
+        reclaim_workers=4,
+        target_nofile=getattr(args, "limit_nofile", None),
+        auto_raise=(
+            not args.no_auto_raise_nofile
+            if hasattr(args, "no_auto_raise_nofile")
+            else None
+        ),
+    )
+    print(format_fd_preflight_summary(fd_info), flush=True)
     pool_mib = args.pool_mib
     high_mib = args.high_mib
     zswap_max_mib = args.zswap_max_mib
@@ -899,7 +970,6 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
             api_sock = sdir / "ch.sock"
             vsock_sock = sdir / "vsock.sock"
             vm_log_path = sdir / "vm.log"
-            vm_log = vm_log_path.open("w")
             disk_args = [f"path={disks[i]['root']}"]
             if disks[i]["workload"] is not None:
                 disk_args.append(f"path={disks[i]['workload']},direct=on")
@@ -931,7 +1001,8 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
 
             env = os.environ.copy()
             env["DEMETER_REPORTING_RECEIPTS"] = "1"
-            proc = subprocess.Popen(ch_cmd, stdout=vm_log, stderr=subprocess.STDOUT, preexec_fn=enter_vm, env=env)
+            with vm_log_path.open("w") as vm_log:
+                proc = subprocess.Popen(ch_cmd, stdout=vm_log, stderr=subprocess.STDOUT, preexec_fn=enter_vm, env=env)
             slots.append({
                 "lane": i,
                 "spec": sp,
@@ -941,7 +1012,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "proc": proc,
                 "api_sock": api_sock,
                 "vsock_sock": vsock_sock,
-                "vm_log": vm_log,
+                "vm_log": None,
                 "vm_log_path": vm_log_path,
                 "mux": VsockMuxClient(i, vsock_sock, VSOCK_PORT),
                 "pred_slot": SandboxPredictorSlot(f"slot-{i}", phase_source="agent" if sp["role"] == "trace" else "autonomous"),
@@ -1061,7 +1132,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
 
         # Snapshot initial control-plane process count
         ctrl_procs_list = [int(x) for x in (control_cg / "cgroup.procs").read_text().split() if x.isdigit()]
-        open_fds_steady = len(os.listdir("/proc/self/fd"))
+        open_fds_steady = max(0, count_open_fds())
 
         while not all(s["retired"] for s in slots):
             now = time.monotonic()
@@ -1206,7 +1277,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     # Snapshot steady-state control-plane metrics BEFORE shutting down VMs!
                     scale_ctrl_cg_snap = read_cg_summary(control_cg)
                     scale_self_mem_snap = self_memory_mib()
-                    open_fds_steady = len(os.listdir("/proc/self/fd"))
+                    open_fds_steady = max(0, count_open_fds())
                     ctrl_procs_list = [int(x) for x in (control_cg / "cgroup.procs").read_text().split() if x.isdigit()]
                     for s in slots:
                         s["done"] = True
@@ -1254,6 +1325,12 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         if s["pm"] is not None:
                             s["pm"].close()
                             s["pm"] = None
+                        if s["mux"].sock is not None:
+                            try:
+                                selector.unregister(s["mux"].sock)
+                            except Exception:
+                                pass
+                        s["mux"].close()
                         try:
                             (s["cg"] / "memory.low").write_text("0")
                         except OSError:
@@ -1581,6 +1658,9 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "dnsmasq_processes": 0,
                 "profile_worker_processes": 0,
                 "open_fds_steady": open_fds_steady,
+                "rlimit_nofile_soft": fd_info["effective_soft"],
+                "rlimit_nofile_hard": fd_info["effective_hard"],
+                "estimated_required_fds": fd_info["required_fds"],
                 "control_cg_steady_mib": ctrl_steady_mib,
                 "control_cg_peak_mib": ctrl_peak_mib,
                 "daemon_smaps_steady_mib": self_steady,
@@ -1646,7 +1726,8 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
             except Exception:
                 pass
             try:
-                s["vm_log"].close()
+                if s.get("vm_log") is not None:
+                    s["vm_log"].close()
             except Exception:
                 pass
         try:
@@ -1679,10 +1760,16 @@ def main() -> int:
     p.add_argument("--guest-ram-mib", type=int, default=6144)
     p.add_argument("--prepared-work-dir", type=str, default="")
     p.add_argument("--tag", type=str, default="")
+    p.add_argument("--limit-nofile", type=int, default=default_target_nofile())
+    p.add_argument("--no-auto-raise-nofile", action="store_true", default=not default_auto_raise_nofile())
     args = p.parse_args()
     V34_DIR.mkdir(parents=True, exist_ok=True)
     WORK_BASE.mkdir(parents=True, exist_ok=True)
-    run_unified_daemon(args)
+    try:
+        run_unified_daemon(args)
+    except InsufficientFDLimitError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 
