@@ -329,6 +329,7 @@ class HostVMHelper:
         self.prot_prev_bm = (ctypes.c_uint8 * self.bm_bytes)()
         self.prot_epoch = 0
         self.cur_prot_count = 0
+        self._prot_lock = threading.Lock()
 
     def close(self) -> None:
         if self.pm_fd >= 0:
@@ -353,35 +354,47 @@ class HostVMHelper:
             ctypes.byref(before_bm), ctypes.byref(after_bm), ctypes.byref(advised_bm),
             ctypes.c_uint64(self.max_pfn), out_arr, ctypes.c_uint32(max_out),
         ))
-        return out_arr, cnt
+        n_keep = min(cnt, max_out)
+        if n_keep <= 0:
+            return (ctypes.c_uint32 * 1)(), 0
+        if n_keep < max_out:
+            compact = (ctypes.c_uint32 * n_keep)()
+            ctypes.memmove(compact, out_arr, n_keep * ctypes.sizeof(ctypes.c_uint32))
+            return compact, n_keep
+        return out_arr, n_keep
 
     def maybe_rotate_protect(self, call_id: int) -> None:
         epoch = call_id // 30
-        if epoch > self.prot_epoch:
-            self.prot_prev_bm = self.prot_cur_bm
-            self.prot_cur_bm = (ctypes.c_uint8 * self.bm_bytes)()
-            self.prot_epoch = epoch
-            self.cur_prot_count = 0
+        with self._prot_lock:
+            if epoch > self.prot_epoch:
+                self.prot_prev_bm = self.prot_cur_bm
+                self.prot_cur_bm = (ctypes.c_uint8 * self.bm_bytes)()
+                self.prot_epoch = epoch
+                self.cur_prot_count = 0
 
     def check_refaults(self, pfns_arr: ctypes.Array, n_pfns: int, now_bm: ctypes.Array, mark_protect: bool) -> int:
-        if n_pfns <= 0:
+        n_check = min(int(n_pfns), len(pfns_arr))
+        if n_check <= 0:
             return 0
-        allow_mark = mark_protect and (self.cur_prot_count < 24576)
-        new_prot = ctypes.c_uint32(0)
-        res = int(libpm.pm_check_refaults(
-            pfns_arr, ctypes.c_uint32(n_pfns), ctypes.byref(now_bm),
-            ctypes.byref(self.prot_cur_bm) if allow_mark else None,
-            ctypes.byref(self.prot_prev_bm) if allow_mark else None,
-            ctypes.byref(new_prot),
-        ))
-        if allow_mark:
-            self.cur_prot_count += int(new_prot.value)
+        with self._prot_lock:
+            allow_mark = mark_protect and (self.cur_prot_count < 24576)
+            prot_cur_bm = self.prot_cur_bm
+            new_prot = ctypes.c_uint32(0)
+            res = int(libpm.pm_check_refaults(
+                pfns_arr, ctypes.c_uint32(n_check), ctypes.byref(now_bm),
+                None,
+                ctypes.byref(prot_cur_bm) if allow_mark else None,
+                ctypes.byref(new_prot),
+            ))
+            if allow_mark:
+                self.cur_prot_count += int(new_prot.value)
         return res
 
     def filter_and_pageout(
         self, raw_pairs: bytes, n_ranges: int, present_bm: ctypes.Array, use_protect: bool, target_pages: int
     ) -> tuple[dict[str, int], ctypes.Array]:
         advised_bm = (ctypes.c_uint8 * self.bm_bytes)()
+        n_ranges = min(int(n_ranges), len(raw_pairs) // 16)
         if n_ranges <= 0 or target_pages <= 0 or self.pidfd < 0:
             return {"advised_pages": 0, "skipped_absent": 0, "skipped_prot": 0, "syscalls": 0, "err": 0}, advised_bm
         buf = (ctypes.c_char * len(raw_pairs)).from_buffer_copy(raw_pairs)
@@ -389,8 +402,14 @@ class HostVMHelper:
         skip_abs = ctypes.c_uint32(0)
         skip_prot = ctypes.c_uint32(0)
         syscalls = ctypes.c_uint32(0)
-        pcur = ctypes.byref(self.prot_cur_bm) if use_protect else None
-        pprev = ctypes.byref(self.prot_prev_bm) if use_protect else None
+        prot_cur_snap: ctypes.Array | None = None
+        prot_prev_ref: ctypes.Array | None = None
+        if use_protect:
+            with self._prot_lock:
+                prot_cur_snap = (ctypes.c_uint8 * self.bm_bytes).from_buffer_copy(self.prot_cur_bm)
+                prot_prev_ref = self.prot_prev_bm
+        pcur = ctypes.byref(prot_cur_snap) if prot_cur_snap is not None else None
+        pprev = ctypes.byref(prot_prev_ref) if prot_prev_ref is not None else None
         err = int(libpm.pm_filter_and_pageout(
             self.pidfd, self.z_gpa_lo, self.z_gpa_hi, self.z_hva_lo, self.n_zones,
             ctypes.byref(buf), ctypes.c_uint32(n_ranges),
