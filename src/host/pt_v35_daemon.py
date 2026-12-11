@@ -64,10 +64,14 @@ from pt_v34_daemon import (  # noqa: E402
     PR_SET_THP_DISABLE,
     ROOT_VSOCK_BASE,
     VSOCK_PORT,
+    AdmissionAndConcurrencyController,
+    ControllerWatchdog,
+    HostPressureMonitor,
     HostVMHelper,
     InsufficientFDLimitError,
     VsockMuxClient,
     apply_host_pageout,
+    audit_numa_n2_batch,
     build_replay_script,
     ch_api_put,
     cleanup_cgroup,
@@ -79,12 +83,23 @@ from pt_v34_daemon import (  # noqa: E402
     emergency_reclaim_slot,
     ensure_fd_limit,
     format_fd_preflight_summary,
+    format_swap_preflight_advisory,
+    harvest_api_result,
+    has_numa_node2,
+    has_pending_refault_batches,
     libc,
     paging_delta,
     pause_slot,
     read_cg_summary,
+    read_host_snapshot,
+    read_slot_fast_stats,
+    read_slot_paging,
     resume_slot,
+    set_slot_cg,
     sh,
+    submit_pause_async,
+    submit_resume_async,
+    sync_mux_events,
     update_refault_protect_on_end,
     vmm_numa_mib,
 )
@@ -98,6 +113,30 @@ NUMA1_CPU_PAIRS: list[tuple[int, int]] = (
     [(36 + 2 * i, 37 + 2 * i) for i in range(14)]
     + [(96 + 2 * i, 97 + 2 * i) for i in range(16)]
 )
+
+
+def parse_cpu_spec(spec: str) -> list[int]:
+    """Parse Linux cpuset specification like '32-35' or '4-383' into sorted CPU IDs."""
+    cpus: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo_s, hi_s = part.split("-", 1)
+            cpus.extend(range(int(lo_s), int(hi_s) + 1))
+        else:
+            cpus.append(int(part))
+    return sorted(set(cpus))
+
+
+def build_cpu_pairs(vm_cpus_spec: str) -> list[tuple[int, int]]:
+    if not vm_cpus_spec.strip():
+        return list(NUMA1_CPU_PAIRS)
+    cpus = parse_cpu_spec(vm_cpus_spec)
+    if len(cpus) < 2:
+        raise ValueError(f"--vm-cpus must contain at least 2 CPUs, got: {vm_cpus_spec!r}")
+    return [(cpus[i], cpus[i + 1]) for i in range(0, len(cpus) - 1, 2)]
 
 
 def make_swe55_case(case_id: str, ext4_path: Path) -> dict[str, Any]:
@@ -267,16 +306,28 @@ def prepare_disks_v35(work_dir: Path, specs: list[dict[str, Any]]) -> list[dict[
 
 
 def cold_park_reclaim(slot: dict[str, Any], target_mib: float = 32.0, bypass_zswap: bool = True) -> dict[str, Any]:
-    """Deep Host reclaim for COLD-PARKED state (bypass zswap -> NVMe SSD only under pool/zswap pressure)."""
+    """Deep Host reclaim for COLD-PARKED state (aborts immediately if slot wakes to ACTIVE)."""
+    if slot.get("done") or slot.get("retired") or slot.get("replay_finishing"):
+        return {"cold_park": True, "aborted": True, "after_cur_mib": 0.0, "req_mib": 0.0}
+    if slot.get("state") == "ACTIVE" and not slot.get("paused"):
+        return {"cold_park": True, "aborted_active": True, "after_cur_mib": 0.0, "req_mib": 0.0}
     cg: Path = slot["cg"]
     try:
         (cg / "memory.low").write_text("0")
         (cg / "memory.zswap.max").write_text("0" if bypass_zswap else "max")
+        cache = slot.get("_cg_cache")
+        if isinstance(cache, dict):
+            cache.pop("memory.low", None)
+            cache.pop("memory.zswap.max", None)
     except OSError:
         pass
     reclaimed_req = 0.0
     for _ in range(4):
-        cs = read_cg_summary(cg)
+        if slot.get("done") or slot.get("retired") or slot.get("replay_finishing"):
+            break
+        if slot.get("state") == "ACTIVE" and not slot.get("paused"):
+            break
+        cs = read_slot_fast_stats(cg, read_stat=False)
         cur_mib = cs["current_bytes"] / MIB
         if cur_mib <= target_mib + 8.0:
             break
@@ -286,7 +337,7 @@ def cold_park_reclaim(slot: dict[str, Any], target_mib: float = 32.0, bypass_zsw
             (cg / "memory.reclaim").write_text(str(int(ask_mib * MIB)))
         except OSError:
             break
-    cs_after = read_cg_summary(cg)
+    cs_after = read_slot_fast_stats(cg, read_stat=False)
     return {
         "cold_park": True,
         "after_cur_mib": round(cs_after["current_bytes"] / MIB, 2),
@@ -312,10 +363,12 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
     specs, rel_interval = load_v35_specs(args.suite, args.n_vms, args.stagger_s)
     n = len(specs)
     wave_size = max(1, args.boot_wave_size)
+    host_cpus = os.cpu_count() or 16
+    reclaim_workers = min(16, max(6, min(n // 16, max(6, host_cpus // 16))))
     fd_info = ensure_fd_limit(
         n,
         boot_wave_size=wave_size,
-        reclaim_workers=6,
+        reclaim_workers=reclaim_workers,
         target_nofile=getattr(args, "limit_nofile", None),
         auto_raise=(
             not args.no_auto_raise_nofile
@@ -324,13 +377,24 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         ),
     )
     print(format_fd_preflight_summary(fd_info), flush=True)
-    assert n <= len(NUMA1_CPU_PAIRS), f"n={n} exceeds {len(NUMA1_CPU_PAIRS)} NUMA-1 CPU pairs"
+    swap_adv, _swap_warn = format_swap_preflight_advisory(n, args.guest_ram_mib)
+    print(swap_adv, flush=True)
+
+    cpu_pairs = build_cpu_pairs(getattr(args, "vm_cpus", ""))
+    allow_cpu_oversub = bool(getattr(args, "allow_cpu_oversub", False))
+    if not allow_cpu_oversub:
+        assert n <= len(cpu_pairs), (
+            f"n={n} exceeds {len(cpu_pairs)} VM CPU pairs "
+            f"(pass --allow-cpu-oversub or --vm-cpus to oversubscribe CPUs)"
+        )
+    ctrl_cpus_spec = getattr(args, "control_cpus", CONTROL_CPUS) or CONTROL_CPUS
+    ctrl_cpu_set = set(parse_cpu_spec(ctrl_cpus_spec))
 
     is_three_state = (args.residency_mode == "three-state")
     pool_mib = args.pool_mib
     high_mib = args.high_mib
     zswap_max_mib = args.zswap_max_mib
-    swap_cap_bytes = int(args.swap_max_mib * MIB)
+    swap_cap_bytes = int(args.swap_max_mib * MIB) if args.swap_max_mib > 0 else 0
     tag = args.tag or f"v35-{args.suite}-n{n}-{args.residency_mode}"
 
     work_dir = Path(args.prepared_work_dir) if args.prepared_work_dir else (WORK_BASE / tag)
@@ -353,7 +417,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
 
     zp = Path("/sys/module/zswap/parameters")
     orig_zswap = {k: (zp / k).read_text().strip() for k in ("enabled", "compressor", "zpool", "max_pool_percent")}
-    configure_zswap(zswap_max_mib > 0, max_pct=20)
+    configure_zswap(zswap_max_mib != 0, max_pct=20)
 
     cg_root = Path("/sys/fs/cgroup") / f"PhaseTieing-v35-{tag}"
     control_cg = cg_root / "control"
@@ -369,64 +433,96 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         cg_root.mkdir()
 
     slots: list[dict[str, Any]] = []
-    reclaim_pool = ThreadPoolExecutor(max_workers=6)
+    max_reclaim_inflight = reclaim_workers * 2
+    reclaim_pool = ThreadPoolExecutor(max_workers=reclaim_workers)
+    api_pool = ThreadPoolExecutor(max_workers=min(16, max(4, n // 32)))
+    numa_audit_enabled = bool(getattr(args, "numa_audit", None)) if getattr(args, "numa_audit", None) is not None else (has_numa_node2() and n <= 64)
+    numa_audit_pool = ThreadPoolExecutor(max_workers=1) if numa_audit_enabled else None
+    numa_audit_fut: Future | None = None
+    numa_audit_cursor = 0
     reclaim_inflight: dict[int, Future] = {}
     selector = selectors.EpollSelector()
     t_series: list[dict[str, Any]] = []
+    watchdog = ControllerWatchdog(stall_warn_s=getattr(args, "watchdog_stall_s", 10.0))
 
     try:
-        pool_bytes = pool_mib * MIB
-        high_bytes = high_mib * MIB
-        zswap_bytes = zswap_max_mib * MIB
-        used_cpus = sorted({c for pair in NUMA1_CPU_PAIRS[:n] for c in pair})
-        cpu_spec = f"{CONTROL_CPUS}," + ",".join(str(c) for c in used_cpus)
+        pool_bytes = pool_mib * MIB if pool_mib > 0 else 0
+        high_bytes = high_mib * MIB if high_mib > 0 else 0
+        zswap_bytes = zswap_max_mib * MIB if zswap_max_mib >= 0 else -1
+        used_pairs = cpu_pairs[: min(n, len(cpu_pairs))]
+        used_cpus = sorted({c for pair in used_pairs for c in pair})
+        vm_host_cpus = len(used_cpus)
+        cpu_spec = f"{ctrl_cpus_spec}," + ",".join(str(c) for c in used_cpus)
 
         (cg_root / "cpuset.mems").write_text(str(HOST_NODE))
         (cg_root / "cpuset.cpus").write_text(cpu_spec)
-        (cg_root / "memory.max").write_text(str(pool_bytes))
-        (cg_root / "memory.high").write_text(str(high_bytes))
-        (cg_root / "memory.swap.max").write_text(str(swap_cap_bytes))
-        (cg_root / "memory.zswap.max").write_text(str(zswap_bytes))
+        (cg_root / "memory.max").write_text(str(pool_bytes) if pool_bytes > 0 else "max")
+        (cg_root / "memory.high").write_text(str(high_bytes) if high_bytes > 0 else "max")
+        (cg_root / "memory.swap.max").write_text(str(swap_cap_bytes) if swap_cap_bytes > 0 else "max")
+        (cg_root / "memory.zswap.max").write_text(str(zswap_bytes) if zswap_bytes >= 0 else "max")
         (cg_root / "memory.oom.group").write_text("0")
         (cg_root / "cgroup.subtree_control").write_text("+memory +cpu +cpuset +io")
 
         if not control_cg.exists():
             control_cg.mkdir()
         (control_cg / "cpuset.mems").write_text(str(HOST_NODE))
-        (control_cg / "cpuset.cpus").write_text(CONTROL_CPUS)
-        (control_cg / "memory.swap.max").write_text(str(swap_cap_bytes))
+        (control_cg / "cpuset.cpus").write_text(ctrl_cpus_spec)
+        (control_cg / "memory.swap.max").write_text(str(swap_cap_bytes) if swap_cap_bytes > 0 else "max")
         if not pre_entered:
             (control_cg / "cgroup.procs").write_text(str(os.getpid()))
         try:
             Path("/proc/self/oom_score_adj").write_text("-1000")
         except OSError:
             pass
-        os.sched_setaffinity(0, set(range(32, 36)))
+        os.sched_setaffinity(0, ctrl_cpu_set)
 
+        pressure_mon = HostPressureMonitor(
+            pool_bytes=pool_bytes,
+            high_bytes=high_bytes,
+            zswap_bytes=zswap_bytes,
+            swap_cap_bytes=swap_cap_bytes,
+            host_mem_warn_mib=getattr(args, "host_mem_warn_mib", 0.0) or None,
+            host_mem_floor_mib=getattr(args, "host_mem_floor_mib", 0.0) or None,
+        )
+        admission = AdmissionAndConcurrencyController(
+            n,
+            vm_host_cpus=vm_host_cpus,
+            vcpus_per_vm=2,
+            max_active_vms=getattr(args, "max_active_vms", 0),
+            release_batch_cap=getattr(args, "release_batch_cap", 0),
+            enabled=not getattr(args, "no_admission_control", False),
+        )
+
+        b_max_lbl = f"{pool_mib}M" if pool_mib > 0 else "max"
+        b_high_lbl = f"{high_mib}M" if high_mib > 0 else "max"
         print(
             f"=== Starting {tag} (suite={args.suite}, mode={args.residency_mode}, n={n}, "
-            f"B_max={pool_mib}M, B_high={high_mib}M, zswap={zswap_max_mib}M, guest_ram={args.guest_ram_mib}M, "
-            f"stagger={rel_interval}s, boot_wave={args.boot_wave_size}) ===",
+            f"B_max={b_max_lbl}, B_high={b_high_lbl}, zswap={zswap_max_mib}M, guest_ram={args.guest_ram_mib}M, "
+            f"stagger={rel_interval}s, boot_wave={wave_size}, vm_cpus={vm_host_cpus}, "
+            f"admit={'on' if admission.enabled else 'off'}:max_act={admission.max_active_vms}/batch={admission.release_batch_cap}, "
+            f"reclaim_w={reclaim_workers}, numa_audit={'on' if numa_audit_enabled else 'off'}) ===",
             flush=True,
         )
 
         # Wave-Staggered Zero-SSH Boot + Immediate Park (eliminates multi-VM boot-spike wall!)
         t_boot_start = time.monotonic()
         boot_peak_observed_mib = 0.0
+        watchdog.start()
 
         for wave_start in range(0, n, wave_size):
             wave_end = min(n, wave_start + wave_size)
+            watchdog.beat("boot_wave", f"wave={wave_start}..{wave_end - 1}/{n}")
             wave_slots = []
             for i in range(wave_start, wave_end):
                 sp = specs[i]
-                cpu_lo, cpu_hi = NUMA1_CPU_PAIRS[i]
+                cpu_lo, cpu_hi = cpu_pairs[i % len(cpu_pairs)]
                 sdir = disks[i]["dir"]
                 vm_cg = cg_root / f"slot-{i}"
                 vm_cg.mkdir()
                 (vm_cg / "cpuset.mems").write_text(str(HOST_NODE))
                 (vm_cg / "cpuset.cpus").write_text(f"{cpu_lo}-{cpu_hi}")
                 (vm_cg / "memory.max").write_text("max")
-                (vm_cg / "memory.swap.max").write_text(str(swap_cap_bytes))
+                (vm_cg / "memory.swap.max").write_text(str(swap_cap_bytes) if swap_cap_bytes > 0 else "max")
                 (vm_cg / "memory.zswap.max").write_text("max")
                 (vm_cg / "memory.low").write_text("0")
 
@@ -517,10 +613,17 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     "sigstop_fallback_count": 0,
                     "pause_api_ms_list": [],
                     "resume_api_ms_list": [],
+                    "api_inflight": None,
+                    "api_pending_op": None,
+                    "_cg_cache": {"memory.low": "0", "memory.zswap.max": "max"},
+                    "last_stat_t": 0.0,
+                    "retire_wait_since": 0.0,
                     "donation_count": 0,
                     "cold_park_entries": 0,
                     "parked_wake_count": 0,
-                    "parked_cur_samples": [],
+                    "parked_cur_count": 0,
+                    "parked_cur_sum": 0.0,
+                    "parked_cur_min": None,
                     "time_active_s": 0.0,
                     "time_warm_wait_s": 0.0,
                     "time_cold_parked_s": 0.0,
@@ -553,14 +656,18 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
 
             if is_three_state:
                 p_pre = read_cg_summary(cg_root)
-                pre_ratio = p_pre["current_bytes"] / max(1, high_bytes)
+                pre_pressure = pressure_mon.sample(p_pre)
+                pre_ratio = pre_pressure["eff_ratio_high"]
+                remaining_waves = max(0, (n - wave_end + wave_size - 1) // wave_size)
                 futs = []
                 parked_in_wave = []
                 for s in wave_slots:
-                    # Only cold-park wave slots if DRAM is filling up (>55% B_high) or slot waits >=15s for release
+                    # Cold-park wave slots if DRAM/host pressure is rising, release is delayed,
+                    # or many boot waves remain (prevents 2200-VM boot DRAM accumulation!).
                     wait_before_release = s["lane"] * rel_interval
-                    if pre_ratio >= 0.55 or wait_before_release >= 15.0:
-                        bypass = (pre_ratio >= 0.65)
+                    want_park = (pre_ratio >= 0.55) or (wait_before_release >= 15.0) or (remaining_waves >= 4)
+                    if want_park and not (pre_pressure["swap_tight"] and pre_ratio < 0.85):
+                        bypass = (pre_ratio >= 0.65) or (remaining_waves >= 8 and not pre_pressure["swap_tight"])
                         tgt = args.cold_park_target_mib if bypass else 64.0
                         futs.append(reclaim_pool.submit(cold_park_reclaim, s, tgt, bypass))
                         parked_in_wave.append(s)
@@ -572,7 +679,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             else:
                 futs = []
                 for s in wave_slots:
-                    cs0 = read_cg_summary(s["cg"])
+                    cs0 = read_slot_fast_stats(s["cg"], read_stat=True)
                     sh0 = cs0["stat"]["shmem"] / MIB
                     if sh0 > args.wait_target_mib:
                         futs.append(reclaim_pool.submit(emergency_reclaim_slot, s, sh0 - args.wait_target_mib))
@@ -604,51 +711,93 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         ctrl_cpu_start = read_cg_summary(control_cg)["cpu_usage_usec"]
         daemon_proc_cpu_start = time.process_time_ns()
         main_thread_cpu_start = time.thread_time_ns()
-        prev_parent_high = read_cg_summary(cg_root)["events"].get("high", 0)
-        prev_parent_psi = read_cg_summary(cg_root)["psi_some_total_us"]
+        parent_init = read_cg_summary(cg_root)
+        pressure_mon.reset_cg_baseline(
+            parent_init["events"].get("high", 0),
+            parent_init["psi_some_total_us"],
+        )
+        pressure = pressure_mon.sample(parent_init, now=t_batch_start)
         prev_loop_t = t_batch_start
         parent_dram_gib_s = 0.0
         next_release_idx = 0
         last_log_t = 0.0
+        last_progress_print_t = 0.0
         last_control_tick_t = 0.0
+        last_trim_t = t_batch_start
+        progress_interval_s = max(2.0, float(getattr(args, "progress_interval_s", 25.0)))
         congestion_episodes = 0
         in_congestion = False
         congestion_clear_since = 0.0
         wait_donations_total = 0
         epoll_wakeups = 0
-        parent_ratio_high = 0.0
+        parent_ratio_high = pressure["eff_ratio_high"]
+        parent_ratio_max = pressure["eff_ratio_max"]
+        slot_stats: dict[int, dict[str, Any]] = {}
+        aw_stat_cursor = 0
+        cold_stat_cursor = 0
+        slot_stat_budget = n if n <= 64 else 128
+        tick_ms_samples: list[float] = []
+        peak_active_running = 0
+        peak_active_total = 0
+        min_host_mem_avail_mib = pressure["host_mem_avail_mib"]
+        min_host_swap_free_mib = pressure["host_swap_free_mib"]
+        max_mem_psi_some_avg10 = pressure["host_mem_psi_some_avg10"]
+        max_mem_psi_full_avg10 = pressure["host_mem_psi_full_avg10"]
+        max_io_psi_full_avg10 = pressure["host_io_psi_full_avg10"]
+        max_cpu_psi_some_avg10 = pressure["host_cpu_psi_some_avg10"]
+        last_admit_reason = ""
         ctrl_procs_list = [int(x) for x in (control_cg / "cgroup.procs").read_text().split() if x.isdigit()]
         open_fds_steady = max(0, count_open_fds())
 
         while not all(s["retired"] for s in slots):
             now = time.monotonic()
+            elapsed = now - t_batch_start
+            watchdog.beat("epoll_wait", f"t={elapsed:.1f}s")
             tick_interval = 0.05 if (in_congestion or parent_ratio_high >= 0.80) else 0.25
             wait_s = max(0.005, min(tick_interval, (last_control_tick_t + tick_interval) - now))
             ready = selector.select(timeout=wait_s)
-            now = time.monotonic()
+            t_tick_work_start = time.monotonic()
+            now = t_tick_work_start
             elapsed = now - t_batch_start
             hiprio_just_started = False
 
-            # (1) Drain incoming virtio-vsock messages
+            # Harvest completed async reclaim & VMM API futures non-blockingly
+            for lane_k in [k for k, f in reclaim_inflight.items() if f.done()]:
+                fut_done = reclaim_inflight.pop(lane_k)
+                try:
+                    em = fut_done.result()
+                    if isinstance(em, dict) and em.get("exhausted"):
+                        slots[lane_k]["wait_exhausted_cid"] = em.get("evict_cid", slots[lane_k]["cur_call_id"])
+                except Exception:
+                    pass
+            api_inflight_cnt = 0
+            for s in slots:
+                if s["api_inflight"] is not None:
+                    if s["api_inflight"].done():
+                        harvest_api_result(s, now)
+                    else:
+                        api_inflight_cnt += 1
+
+            # (1) Drain incoming virtio-vsock messages & flush pending TX
             if ready:
+                watchdog.beat("drain_vsock", f"ready={len(ready)}")
                 epoll_wakeups += 1
-                for key, _evmask in ready:
+                for key, evmask in ready:
                     s = key.data
-                    for m in s["mux"].read_messages():
+                    if evmask & selectors.EVENT_WRITE:
+                        s["mux"].flush_tx()
+                        sync_mux_events(selector, s)
+                    msgs = s["mux"].read_messages() if (evmask & selectors.EVENT_READ) else []
+                    for m in msgs:
                         mtype = m[0]
                         if mtype == "EV":
                             _, ev_type, cid, g_mono_ns = m
                             s["n_ev_rx"] += 1
                             s["pred_slot"].feed_vsock_phase_event(ev_type, cid, g_mono_ns / 1e9)
-                            cs_tmp = read_cg_summary(s["cg"])
-                            faults_now = cs_tmp["stat"]["zswpin"] + cs_tmp["stat"]["pswpin"]
                             if ev_type == "START":
                                 if s["state"] == "COLD_PARKED":
                                     s["parked_wake_count"] += 1
-                                try:
-                                    (s["cg"] / "memory.zswap.max").write_text("max")
-                                except OSError:
-                                    pass
+                                set_slot_cg(s, "memory.zswap.max", "max")
                                 s["cur_call_id"] = cid
                                 s["state"] = "ACTIVE"
                                 s["wait_exhausted_cid"] = -1
@@ -657,20 +806,36 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                                 if cid >= 2:
                                     s["active_wfb"] = {"cid": cid, "t0": now, "faults0": s["faults_last_wait"], "done": False}
                             elif ev_type == "END":
+                                pg_tmp = read_slot_paging(s["cg"])
+                                faults_now = pg_tmp["zswpin"] + pg_tmp["pswpin"]
                                 s["cur_call_id"] = cid
                                 s["state"] = "WARM_WAIT"
                                 s["wait_since"] = now
                                 if s["active_wfb"] is not None and not s["active_wfb"]["done"]:
-                                    s["wfb_list"].append(max(0, faults_now - s["active_wfb"]["faults0"]))
+                                    if len(s["wfb_list"]) < 4096:
+                                        s["wfb_list"].append(max(0, faults_now - s["active_wfb"]["faults0"]))
                                     s["active_wfb"]["done"] = True
                                 s["faults_last_wait"] = faults_now
-                                update_refault_protect_on_end(s, cid)
+                                # Offload pagemap refault check from main epoll thread to prevent mmap_lock stalls!
+                                if s["pm"] is not None:
+                                    s["pm"].maybe_rotate_protect(cid)
+                                    if (
+                                        has_pending_refault_batches(s)
+                                        and s["lane"] not in reclaim_inflight
+                                        and len(reclaim_inflight) < max_reclaim_inflight
+                                        and not in_congestion
+                                        and pressure["host_mem_psi_some_avg10"] < 25.0
+                                    ):
+                                        reclaim_inflight[s["lane"]] = reclaim_pool.submit(
+                                            update_refault_protect_on_end, s, cid
+                                        )
                         elif mtype == "DIAG":
                             _, g_ns, g_oom, cg_oom, wl_mem, wl_cpu, wl_anon, wl_file, wl_pids = m
                             s["diag_inflight"] = False
                             s["n_diag_rx"] += 1
                             if s["diag_sent_ns"] > 0:
-                                s["diag_rtt_ms"].append((time.perf_counter_ns() - s["diag_sent_ns"]) / 1e6)
+                                if len(s["diag_rtt_ms"]) < 4096:
+                                    s["diag_rtt_ms"].append((time.perf_counter_ns() - s["diag_sent_ns"]) / 1e6)
                                 s["diag_sent_ns"] = 0
                             s["guest_oom_kill"] = max(s["guest_oom_kill"], g_oom)
                             s["cg_oom_kill"] = max(s["cg_oom_kill"], cg_oom)
@@ -683,13 +848,17 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             _, hmeta, raw_bytes = m
                             s["scan_inflight"] = False
                             s["n_scan_rx"] += 1
-                            if not s["done"] and not s["retired"] and s["state"] == "WARM_WAIT":
-                                fut = reclaim_inflight.get(s["lane"])
-                                if fut is None or fut.done():
-                                    reclaim_inflight[s["lane"]] = reclaim_pool.submit(
-                                        apply_host_pageout, s, hmeta, raw_bytes,
-                                        s["scan_req_need_mib"], s["scan_req_cid"],
-                                    )
+                            if (
+                                not s["done"]
+                                and not s["retired"]
+                                and s["state"] == "WARM_WAIT"
+                                and s["lane"] not in reclaim_inflight
+                                and len(reclaim_inflight) < max_reclaim_inflight
+                            ):
+                                reclaim_inflight[s["lane"]] = reclaim_pool.submit(
+                                    apply_host_pageout, s, hmeta, raw_bytes,
+                                    s["scan_req_need_mib"], s["scan_req_cid"],
+                                )
                         elif mtype == "DONE":
                             _, rc, wall_ms, g_oom, cg_oom = m
                             s["returncode"] = rc
@@ -698,10 +867,11 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             s["cg_oom_kill"] = max(s["cg_oom_kill"], cg_oom)
                             s["replay_finishing"] = True
                             if s["paused"]:
-                                resume_slot(s, now)
-                            s["paging_at_done"] = read_cg_summary(s["cg"])["stat"]
+                                submit_resume_async(api_pool, s)
+                            s["paging_at_done"] = read_slot_paging(s["cg"])
                             s["awaiting_result"] = True
                             s["mux"].send_cmd(b"READFILE /mnt/workload/out/result.json\n")
+                            sync_mux_events(selector, s)
                         elif mtype == "FILE":
                             _, fmeta, raw_bytes = m
                             if s["awaiting_result"]:
@@ -724,11 +894,14 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                                     except Exception:
                                         pass
                                 del raw_bytes
-                                malloc_trim_now()
+                                if n <= 16 or (now - last_trim_t) >= 15.0:
+                                    malloc_trim_now()
+                                    last_trim_t = now
                                 s["done"] = True
                                 s["done_offset_s"] = round(elapsed, 3)
                                 s["poweroff_sent"] = True
                                 s["mux"].send_cmd(b"POWEROFF\n")
+                                sync_mux_events(selector, s)
                                 e2e = (s["result"] or {}).get("e2e_s")
                                 p99_v = (s["result"] or {}).get("tool_p99_s")
                                 print(
@@ -746,24 +919,13 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         s["mux"].close()
 
             if hiprio_just_started and parent_ratio_high >= 0.80:
+                paused_hp = 0
                 for v in slots:
+                    if paused_hp >= 16:
+                        break
                     if not v["retired"] and not v["done"] and not v["replay_finishing"] and v["state"] == "ACTIVE" and not v["paused"] and v["priority"] > 0:
-                        pause_slot(v, now)
-
-            # (2) Release scheduled VMs via zero-SSH vsock RUN
-            while next_release_idx < n and elapsed >= next_release_idx * rel_interval:
-                s = slots[next_release_idx]
-                s["released"] = True
-                try:
-                    (s["cg"] / "memory.zswap.max").write_text("max")
-                except OSError:
-                    pass
-                s["state"] = "ACTIVE"
-                s["paging_at_release"] = read_cg_summary(s["cg"])["stat"]
-                s["mux"].send_cmd(b"RUN /mnt/workload/tmp/replay_v34.sh\n")
-                if n <= 8 or next_release_idx % 4 == 0 or next_release_idx == n - 1:
-                    print(f"  [release] t={elapsed:6.1f}s slot-{s['lane']:2d} ({s['spec']['label']}) started", flush=True)
-                next_release_idx += 1
+                        if submit_pause_async(api_pool, v):
+                            paused_hp += 1
 
             if not hiprio_just_started and (now - last_control_tick_t) < tick_interval:
                 continue
@@ -771,10 +933,11 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             prev_loop_t = now
             last_control_tick_t = now
 
-            # (3) Completions & retirements
+            # (3) Completions & non-blocking retirements
+            watchdog.beat("retire")
             for s in slots:
                 if s["replay_finishing"] and s["paused"]:
-                    resume_slot(s, now)
+                    submit_resume_async(api_pool, s)
                 if not s["done"] and s["proc"].poll() is not None:
                     s["done"] = True
                     s["done_offset_s"] = round(elapsed, 3)
@@ -784,14 +947,15 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         if elapsed - s["done_offset_s"] > 12.0:
                             s["proc"].terminate()
                     else:
+                        fut_ev = reclaim_inflight.get(s["lane"])
+                        if fut_ev is not None and not fut_ev.done():
+                            if s["retire_wait_since"] == 0.0:
+                                s["retire_wait_since"] = now
+                            if (now - s["retire_wait_since"]) < 10.0:
+                                continue
+                        reclaim_inflight.pop(s["lane"], None)
                         s["retired"] = True
                         s["state"] = "RETIRED"
-                        fut_ev = reclaim_inflight.pop(s["lane"], None)
-                        if fut_ev is not None:
-                            try:
-                                fut_ev.result(timeout=3.0)
-                            except Exception:
-                                pass
                         if s["pm"] is not None:
                             s["pm"].close()
                             s["pm"] = None
@@ -801,14 +965,16 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             except Exception:
                                 pass
                         s["mux"].close()
-                        try:
-                            (s["cg"] / "memory.low").write_text("0")
-                        except OSError:
-                            pass
+                        set_slot_cg(s, "memory.low", "0")
 
             # (4) Periodic virtio-vsock DIAG (skip COLD_PARKED VMs so we don't wake their agent pages!)
-            diag_period = 0.25 if n <= 8 else 0.50
+            watchdog.beat("diag")
+            diag_period = 0.25 if n <= 8 else (0.50 if n <= 64 else 2.0)
+            diag_sent_this_tick = 0
+            diag_tick_cap = n if n <= 64 else 128
             for s in slots:
+                if diag_sent_this_tick >= diag_tick_cap:
+                    break
                 if s["retired"] or s["done"] or s["paused"] or s["mux"].closed:
                     continue
                 if s["state"] == "COLD_PARKED":
@@ -818,140 +984,261 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     s["last_diag_t"] = now
                     s["diag_sent_ns"] = time.perf_counter_ns()
                     s["mux"].send_cmd(b"DIAG\n")
+                    sync_mux_events(selector, s)
+                    diag_sent_this_tick += 1
 
-            # (5) Read parent & slot cgroups + gated-PSI congestion detector
+            # (5) Read parent cgroup + host-wide memory/swap/PSI + strided fast slot stats
+            watchdog.beat("pressure_stats")
             parent_stat = read_cg_summary(cg_root)
             parent_dram_gib_s += (parent_stat["current_bytes"] / GIB) * dt
-            parent_ratio_max = parent_stat["current_bytes"] / pool_bytes
-            parent_ratio_high = parent_stat["current_bytes"] / max(1, high_bytes)
-            parent_zswap_ratio = parent_stat["zswap_current_bytes"] / max(1, zswap_bytes) if zswap_bytes > 0 else 1.0
-            swap_tight = parent_stat["swap_current_bytes"] >= 0.88 * swap_cap_bytes
+            pressure = pressure_mon.sample(parent_stat, now=now)
+            parent_ratio_max = pressure["eff_ratio_max"]
+            parent_ratio_high = pressure["eff_ratio_high"]
+            parent_zswap_ratio = pressure["zswap_ratio"]
+            swap_tight = pressure["swap_tight"]
+            cur_high_ev = pressure["cur_high_ev"]
+            d_high = pressure["d_high"]
 
-            cur_high_ev = parent_stat["events"].get("high", 0)
-            d_high = cur_high_ev - prev_parent_high
-            prev_parent_high = cur_high_ev
+            min_host_mem_avail_mib = min(min_host_mem_avail_mib, pressure["host_mem_avail_mib"])
+            min_host_swap_free_mib = min(min_host_swap_free_mib, pressure["host_swap_free_mib"])
+            max_mem_psi_some_avg10 = max(max_mem_psi_some_avg10, pressure["host_mem_psi_some_avg10"])
+            max_mem_psi_full_avg10 = max(max_mem_psi_full_avg10, pressure["host_mem_psi_full_avg10"])
+            max_io_psi_full_avg10 = max(max_io_psi_full_avg10, pressure["host_io_psi_full_avg10"])
+            max_cpu_psi_some_avg10 = max(max_cpu_psi_some_avg10, pressure["host_cpu_psi_some_avg10"])
 
-            cur_psi = parent_stat["psi_some_total_us"]
-            psi_pct = 100.0 * max(0, cur_psi - prev_parent_psi) / (dt * 1e6)
-            prev_parent_psi = cur_psi
-
-            raw_congested = (d_high > 0) or (parent_ratio_high >= 0.93) or (parent_ratio_high >= 0.85 and psi_pct >= 15.0)
+            raw_congested = pressure["raw_congested"]
             if raw_congested:
                 if not in_congestion:
                     in_congestion = True
                     congestion_episodes += 1
                 congestion_clear_since = 0.0
             elif in_congestion:
-                if parent_ratio_high < 0.85 and d_high == 0:
+                if (
+                    parent_ratio_high < 0.85
+                    and d_high == 0
+                    and not pressure["swap_critical"]
+                    and pressure["host_mem_psi_full_avg10"] < 2.0
+                    and pressure["host_mem_psi_some_avg10"] < 15.0
+                ):
                     if congestion_clear_since == 0.0:
                         congestion_clear_since = now
                     elif now - congestion_clear_since >= 0.25:
                         in_congestion = False
                         congestion_clear_since = 0.0
 
-            slot_stats: dict[int, dict[str, Any]] = {}
-            for s in slots:
-                if s["retired"] or s["done"]:
-                    continue
-                cs = read_cg_summary(s["cg"])
+            active_cap_now = admission.update_active_cap(pressure, in_congestion, now)
+
+            # (5b) Closed-Loop Release Admission (runs once per control tick on fresh pressure & active_cap!)
+            if next_release_idx < n and elapsed >= next_release_idx * rel_interval:
+                watchdog.beat("release", f"next={next_release_idx}/{n}")
+                active_running_cnt = sum(
+                    1
+                    for x in slots
+                    if not x["retired"] and not x["done"] and not x["replay_finishing"] and x["state"] == "ACTIVE" and not x["paused"]
+                )
+                released_this_tick = 0
+                last_admit_reason = ""
+                while next_release_idx < n and elapsed >= next_release_idx * rel_interval:
+                    if released_this_tick >= admission.release_batch_cap:
+                        last_admit_reason = "batch_cap"
+                        break
+                    ok_admit, reason = admission.can_admit(
+                        active_running=active_running_cnt,
+                        in_congestion=in_congestion,
+                        pressure=pressure,
+                        reclaim_inflight=len(reclaim_inflight),
+                        max_reclaim_inflight=max_reclaim_inflight,
+                    )
+                    if not ok_admit:
+                        last_admit_reason = reason
+                        break
+                    s = slots[next_release_idx]
+                    s["released"] = True
+                    set_slot_cg(s, "memory.zswap.max", "max")
+                    s["state"] = "ACTIVE"
+                    s["paging_at_release"] = read_slot_paging(s["cg"])
+                    s["mux"].send_cmd(b"RUN /mnt/workload/tmp/replay_v34.sh\n")
+                    sync_mux_events(selector, s)
+                    active_running_cnt += 1
+                    released_this_tick += 1
+                    if n <= 8 or next_release_idx % max(4, n // 50) == 0 or next_release_idx == n - 1:
+                        print(
+                            f"  [release] t={elapsed:6.1f}s slot-{s['lane']:2d} ({s['spec']['label']}) "
+                            f"started ({next_release_idx + 1}/{n}, active={active_running_cnt}/{admission.active_cap})",
+                            flush=True,
+                        )
+                    next_release_idx += 1
+
+            # Tiered strided slot sampling: prioritize ACTIVE/WARM_WAIT (2 files) + rotate COLD_PARKED (1 O(1) file)
+            aw_live = [s for s in slots if not s["retired"] and not s["done"] and s["state"] != "COLD_PARKED"]
+            cold_live = [s for s in slots if not s["retired"] and not s["done"] and s["state"] == "COLD_PARKED"]
+            to_sample: list[dict[str, Any]] = []
+            if len(aw_live) <= slot_stat_budget:
+                to_sample.extend(aw_live)
+            else:
+                for _ in range(slot_stat_budget):
+                    to_sample.append(aw_live[aw_stat_cursor % len(aw_live)])
+                    aw_stat_cursor = (aw_stat_cursor + 1) % len(aw_live)
+            if len(cold_live) <= slot_stat_budget:
+                to_sample.extend(cold_live)
+            else:
+                for _ in range(slot_stat_budget):
+                    to_sample.append(cold_live[cold_stat_cursor % len(cold_live)])
+                    cold_stat_cursor = (cold_stat_cursor + 1) % len(cold_live)
+
+            for s in to_sample:
+                prev_cs = slot_stats.get(s["lane"])
+                need_stat = (s["state"] != "COLD_PARKED")
+                cs = read_slot_fast_stats(
+                    s["cg"],
+                    read_stat=need_stat,
+                    prev_stat=(prev_cs["stat"] if prev_cs else None),
+                )
                 slot_stats[s["lane"]] = cs
-                shmem_mib = cs["stat"]["shmem"] / MIB
-                s["growth_mibs"] = (shmem_mib - s["prev_shmem_mib"]) / dt
-                s["prev_shmem_mib"] = shmem_mib
+                dt_s = max(1e-3, now - s["last_stat_t"]) if s["last_stat_t"] > 0.0 else dt
+                s["last_stat_t"] = now
+                if need_stat:
+                    shmem_mib = cs["stat"]["shmem"] / MIB
+                    s["growth_mibs"] = (shmem_mib - s["prev_shmem_mib"]) / dt_s
+                    s["prev_shmem_mib"] = shmem_mib
                 if s["released"]:
-                    s["dram_gib_s"] += (cs["current_bytes"] / GIB) * dt
+                    s["dram_gib_s"] += (cs["current_bytes"] / GIB) * dt_s
                     if s["state"] == "ACTIVE":
-                        s["time_active_s"] += dt
+                        s["time_active_s"] += dt_s
                     elif s["state"] == "WARM_WAIT":
-                        s["time_warm_wait_s"] += dt
+                        s["time_warm_wait_s"] += dt_s
                     elif s["state"] == "COLD_PARKED":
-                        s["time_cold_parked_s"] += dt
-                        s["parked_cur_samples"].append(cs["current_bytes"] / MIB)
+                        s["time_cold_parked_s"] += dt_s
+                        cur_m = cs["current_bytes"] / MIB
+                        s["parked_cur_count"] += 1
+                        s["parked_cur_sum"] += cur_m
+                        if s["parked_cur_min"] is None or cur_m < s["parked_cur_min"]:
+                            s["parked_cur_min"] = cur_m
                 if s["active_wfb"] is not None and not s["active_wfb"]["done"] and (now - s["active_wfb"]["t0"]) >= 1.0:
                     faults_now = cs["stat"]["zswpin"] + cs["stat"]["pswpin"]
-                    s["wfb_list"].append(max(0, faults_now - s["active_wfb"]["faults0"]))
+                    if len(s["wfb_list"]) < 4096:
+                        s["wfb_list"].append(max(0, faults_now - s["active_wfb"]["faults0"]))
                     s["active_wfb"]["done"] = True
 
-            # (6) v3.3 Congestion Governance Engine (Wait-Peer Donation + Micro-Pause Serialization)
+            # (6) Congestion Governance Engine (Bounded Wait-Peer Donation + Async AIMD Micro-Pause)
+            watchdog.beat("congestion_gov")
             live_slots = [s for s in slots if not s["retired"] and not s["done"] and not s["replay_finishing"]]
             active_running = [s for s in live_slots if s["state"] == "ACTIVE" and not s["paused"]]
             paused_slots = [s for s in live_slots if s["paused"]]
             hiprio_active = [s for s in live_slots if s["priority"] == 0 and s["state"] == "ACTIVE"]
+            peak_active_running = max(peak_active_running, len(active_running))
+            peak_active_total = max(peak_active_total, len(active_running) + sum(1 for s in paused_slots if s["state"] == "ACTIVE"))
 
             if in_congestion or parent_ratio_high >= 0.85:
                 min_active_prio = min((s["priority"] for s in active_running), default=99)
-                # B1: Wait-Peer Emergency Donation (both WARM_WAIT and under-parked COLD_PARKED)
-                for w in live_slots:
-                    if w["state"] in ("WARM_WAIT", "COLD_PARKED") and not w["paused"] and w["priority"] >= min_active_prio:
-                        cs_w = slot_stats.get(w["lane"])
-                        if cs_w is None:
-                            continue
-                        cur_w = cs_w["current_bytes"] / MIB
-                        fut = reclaim_inflight.get(w["lane"])
-                        if cur_w > 64.0 and (fut is None or fut.done()) and (now - w["last_evict_t"]) >= 0.40:
-                            w["last_evict_t"] = now
-                            w["donation_count"] += 1
-                            wait_donations_total += 1
-                            reclaim_inflight[w["lane"]] = reclaim_pool.submit(
-                                cold_park_reclaim if is_three_state else emergency_reclaim_slot,
-                                w,
-                                args.cold_park_target_mib if is_three_state else max(64.0, (cs_w["stat"]["shmem"] / MIB) - 64.0),
-                            )
+                # B1: Wait-Peer Emergency Donation (bounded inflight, largest DRAM idle peers first!)
+                if not pressure["swap_critical"] and len(reclaim_inflight) < max_reclaim_inflight:
+                    donors = [
+                        w for w in live_slots
+                        if w["state"] in ("WARM_WAIT", "COLD_PARKED")
+                        and not w["paused"]
+                        and w["priority"] >= min_active_prio
+                        and w["lane"] not in reclaim_inflight
+                        and (now - w["last_evict_t"]) >= 0.40
+                        and (slot_stats.get(w["lane"], {}).get("current_bytes", 0) / MIB) > 64.0
+                    ]
+                    donors.sort(key=lambda w: slot_stats[w["lane"]]["current_bytes"], reverse=True)
+                    for w in donors:
+                        if len(reclaim_inflight) >= max_reclaim_inflight:
+                            break
+                        cs_w = slot_stats[w["lane"]]
+                        w["last_evict_t"] = now
+                        w["donation_count"] += 1
+                        wait_donations_total += 1
+                        reclaim_inflight[w["lane"]] = reclaim_pool.submit(
+                            cold_park_reclaim if is_three_state else emergency_reclaim_slot,
+                            w,
+                            args.cold_park_target_mib if is_three_state else max(64.0, (cs_w["stat"]["shmem"] / MIB) - 64.0),
+                        )
 
-                # B2: Targeted Lossless Micro-Pause Serialization
+                # B2: Targeted Proportional Lossless Micro-Pause (async via api_pool!)
                 if in_congestion and len(active_running) >= 2:
                     low_active = [s for s in active_running if s["priority"] > 0]
                     if hiprio_active and low_active:
                         victims = sorted(
                             low_active,
-                            key=lambda x: (x["growth_mibs"], slot_stats[x["lane"]]["stat"]["shmem"]),
+                            key=lambda x: (x["growth_mibs"], slot_stats.get(x["lane"], {}).get("stat", {}).get("shmem", 0)),
                             reverse=True,
                         )
                     elif low_active and len(low_active) >= 2:
+                        keep_low = 1 if n <= 32 else max(1, min(len(low_active) - 1, active_cap_now))
                         ordered = sorted(low_active, key=lambda x: (x["paused_total_s"], x["lane"]))
-                        victims = ordered[1:]
+                        victims = ordered[keep_low:]
                     elif len(active_running) >= 3:
-                        # Homogeneous extreme density: keep 2 active VMs running, serialize excess
+                        # Small N (<=32): keep 2 active; large N: throttle proportionally toward AIMD active_cap!
+                        keep_act = 2 if n <= 32 else max(admission.min_active_vms, min(len(active_running) - 1, active_cap_now))
                         ordered = sorted(active_running, key=lambda x: (x["paused_total_s"], x["lane"]))
-                        victims = ordered[2:]
+                        victims = ordered[keep_act:]
                     else:
                         victims = []
+                    pause_batch_cap = 32 if n > 64 else max(4, len(victims))
+                    paused_submitted = 0
                     for v in victims:
+                        if paused_submitted >= pause_batch_cap:
+                            break
                         if (now - v["last_resume_t"]) < 0.50:
                             continue
-                        if pause_slot(v, now):
-                            cs_v = slot_stats.get(v["lane"])
-                            fut = reclaim_inflight.get(v["lane"])
-                            if cs_v and cs_v["current_bytes"] > 192 * MIB and (fut is None or fut.done()):
-                                v["last_evict_t"] = now
-                                reclaim_inflight[v["lane"]] = reclaim_pool.submit(
-                                    emergency_reclaim_slot, v, min(512.0, (cs_v["current_bytes"] / MIB) - 128.0)
-                                )
+                        if submit_pause_async(api_pool, v):
+                            paused_submitted += 1
 
-                # B3: Drain already-paused victims while parent stays congested
-                for pslot in paused_slots:
-                    cs_p = slot_stats.get(pslot["lane"])
-                    fut = reclaim_inflight.get(pslot["lane"])
-                    if cs_p and cs_p["current_bytes"] > 192 * MIB and (fut is None or fut.done()) and (now - pslot["last_evict_t"]) >= 0.40:
-                        pslot["last_evict_t"] = now
-                        reclaim_inflight[pslot["lane"]] = reclaim_pool.submit(
-                            emergency_reclaim_slot, pslot, min(384.0, (cs_p["current_bytes"] / MIB) - 128.0)
-                        )
+                # B3: Drain already-paused victims while congested (bounded inflight)
+                if not pressure["swap_critical"] and len(reclaim_inflight) < max_reclaim_inflight:
+                    for pslot in sorted(paused_slots, key=lambda p: slot_stats.get(p["lane"], {}).get("current_bytes", 0), reverse=True):
+                        if len(reclaim_inflight) >= max_reclaim_inflight:
+                            break
+                        cs_p = slot_stats.get(pslot["lane"])
+                        if (
+                            cs_p
+                            and cs_p["current_bytes"] > 192 * MIB
+                            and pslot["lane"] not in reclaim_inflight
+                            and (now - pslot["last_evict_t"]) >= 0.40
+                        ):
+                            pslot["last_evict_t"] = now
+                            reclaim_inflight[pslot["lane"]] = reclaim_pool.submit(
+                                emergency_reclaim_slot, pslot, min(384.0, (cs_p["current_bytes"] / MIB) - 128.0)
+                            )
 
+            # Async bounded resume on congestion clear OR anti-starvation rotation (no thundering herd!)
             paused_slots = [s for s in live_slots if s["paused"]]
             if paused_slots:
+                ordered_p = sorted(paused_slots, key=lambda x: x["pause_started_t"])
                 if not in_congestion and parent_ratio_high < 0.85 and not (hiprio_active and parent_ratio_high >= 0.80):
-                    ordered_p = sorted(paused_slots, key=lambda x: x["pause_started_t"])
-                    resume_slot(ordered_p[0], now)
+                    resume_budget = 1 if n <= 32 else max(1, min(16, max(1, active_cap_now - len(active_running))))
+                    resumed = 0
+                    for pslot in ordered_p:
+                        if resumed >= resume_budget:
+                            break
+                        if submit_resume_async(api_pool, pslot):
+                            resumed += 1
                 else:
-                    for pslot in paused_slots:
-                        if (now - pslot["pause_started_t"]) >= 2.0:
-                            resume_slot(pslot, now)
+                    max_slice = 2.0 if n <= 32 else 5.0
+                    rotate_budget = len(ordered_p) if n <= 32 else max(1, min(8, len(ordered_p)))
+                    rot_candidates = [p for p in ordered_p if (now - p["pause_started_t"]) >= max_slice][:rotate_budget]
+                    # For large N under congestion, rotate 1-for-1 with active peers to prevent thundering herd!
+                    if n > 32 and rot_candidates and len(active_running) >= active_cap_now:
+                        swap_out = [
+                            a for a in sorted(active_running, key=lambda x: (x["paused_total_s"], x["lane"]))
+                            if (now - a["last_resume_t"]) >= 0.50
+                        ]
+                        for pslot, victim in zip(rot_candidates, swap_out):
+                            submit_resume_async(api_pool, pslot)
+                            submit_pause_async(api_pool, victim)
+                    else:
+                        for pslot in rot_candidates:
+                            submit_resume_async(api_pool, pslot)
 
-            # (7) Three-State vs Two-State Per-Slot Residency Controller
+            # (7) Three-State vs Two-State Per-Slot Residency Controller (cached cgroup writes + bounded reclaim)
+            watchdog.beat("residency_ctrl")
+            eff_high_budget = pressure["eff_high_budget_bytes"]
             active_now = [s for s in live_slots if s["state"] == "ACTIVE" and not s["paused"]]
             hiprio_running = [s for s in active_now if s["priority"] == 0]
             t_park_now = compute_adaptive_t_park(parent_ratio_high, args.cold_park_wait_s)
+            deep_reclaim_candidates: list[tuple[float, dict[str, Any], float, bool]] = []
 
             for s in live_slots:
                 cs = slot_stats.get(s["lane"])
@@ -961,64 +1248,50 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 shmem_mib = cs["stat"]["shmem"] / MIB
 
                 if s["paused"]:
-                    (s["cg"] / "memory.low").write_text("0")
+                    set_slot_cg(s, "memory.low", "0")
                     continue
 
                 if s["state"] == "ACTIVE":
                     if hiprio_running:
-                        low_val = min(2560 * MIB, int(0.75 * high_bytes / len(hiprio_running))) if s["priority"] == 0 else 0
+                        low_val = min(2560 * MIB, int(0.75 * eff_high_budget / len(hiprio_running))) if s["priority"] == 0 else 0
                     else:
-                        low_val = min(2048 * MIB, int(0.70 * high_bytes / max(1, len(active_now))))
-                    (s["cg"] / "memory.low").write_text(str(low_val))
-                    (s["cg"] / "memory.zswap.max").write_text("max")
+                        low_val = min(2048 * MIB, int(0.70 * eff_high_budget / max(1, len(active_now))))
+                    set_slot_cg(s, "memory.low", str(low_val))
+                    set_slot_cg(s, "memory.zswap.max", "max")
                     continue
-
-                # Clean completed reclaim futures
-                fut = reclaim_inflight.get(s["lane"])
-                if fut is not None and fut.done():
-                    try:
-                        em = fut.result()
-                        if em.get("exhausted"):
-                            s["wait_exhausted_cid"] = em.get("evict_cid", s["cur_call_id"])
-                    except Exception:
-                        pass
-                    reclaim_inflight.pop(s["lane"], None)
-                    fut = None
 
                 wait_age = now - s["wait_since"]
                 s["faults_last_wait"] = cs["stat"]["zswpin"] + cs["stat"]["pswpin"]
-                (s["cg"] / "memory.low").write_text("0")
+                set_slot_cg(s, "memory.low", "0")
 
                 # THREE-STATE TRANSITION: WARM_WAIT -> COLD_PARKED after adaptive T_park!
                 if is_three_state and s["released"] and wait_age >= t_park_now:
                     if s["state"] != "COLD_PARKED":
                         s["state"] = "COLD_PARKED"
                         s["cold_park_entries"] += 1
-                    # Bypass zswap -> SSD only when pool DRAM or zswap is actually pressured
+                    # Bypass zswap -> SSD only when pool/host DRAM or zswap is actually pressured
                     bypass_zswap = (parent_ratio_high >= 0.75) or (parent_zswap_ratio >= 0.80)
                     target_mib = args.cold_park_target_mib if bypass_zswap else 64.0
-                    (s["cg"] / "memory.zswap.max").write_text("0" if bypass_zswap else "max")
-                    # Respect swap headroom: never dump into SSD swap when DRAM is calm (<0.65) or swap is tight
+                    set_slot_cg(s, "memory.zswap.max", "0" if (bypass_zswap and not pressure["swap_critical"]) else "max")
+                    # Respect swap & IO PSI headroom: never flood swap I/O when DRAM is calm or swap is critical
                     need_deep_reclaim = (
                         (parent_ratio_high >= 0.65)
+                        and not pressure["swap_critical"]
                         and not (swap_tight and parent_ratio_high < 0.85)
+                        and pressure["host_io_psi_full_avg10"] < 40.0
                         and cur_mib > target_mib + 20.0
-                        and fut is None
+                        and s["lane"] not in reclaim_inflight
                         and (now - s["last_cold_park_t"]) >= 3.0
                     )
                     if need_deep_reclaim:
-                        s["last_cold_park_t"] = now
-                        s["last_evict_t"] = now
-                        reclaim_inflight[s["lane"]] = reclaim_pool.submit(
-                            cold_park_reclaim, s, target_mib, bypass_zswap
-                        )
+                        deep_reclaim_candidates.append((cur_mib, s, target_mib, bypass_zswap))
                     continue
 
                 # WARM_WAIT (v3.2 semantic MADV_PAGEOUT keeping Tier-4 hot set)
-                if parent_ratio_high > 0.88 and wait_age >= 4.0:
-                    (s["cg"] / "memory.zswap.max").write_text("0")
+                if parent_ratio_high > 0.88 and wait_age >= 4.0 and not pressure["swap_critical"]:
+                    set_slot_cg(s, "memory.zswap.max", "0")
                 else:
-                    (s["cg"] / "memory.zswap.max").write_text("max")
+                    set_slot_cg(s, "memory.zswap.max", "max")
 
                 if s["wait_passes_cid"] != s["cur_call_id"]:
                     s["wait_passes_cid"] = s["cur_call_id"]
@@ -1028,13 +1301,15 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 if (
                     s["released"]
                     and not s["scan_inflight"]
+                    and not pressure["swap_critical"]
                     and not (swap_tight and parent_ratio_high < 0.85)
                     and wait_age >= 0.80
                     and (now - s["last_evict_t"]) >= 1.50
                     and allow_pass
                     and not exhausted
                     and shmem_mib > args.wait_target_mib + 16.0
-                    and fut is None
+                    and s["lane"] not in reclaim_inflight
+                    and len(reclaim_inflight) < max_reclaim_inflight
                 ):
                     need_mib = min(2048.0, shmem_mib - args.wait_target_mib)
                     s["last_evict_t"] = now
@@ -1043,39 +1318,91 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     s["scan_req_need_mib"] = need_mib
                     s["scan_req_cid"] = s["cur_call_id"]
                     s["mux"].send_cmd(b"SCAN v32 524288\n")
+                    sync_mux_events(selector, s)
 
-            # (8) Telemetry & NUMA N2 == 0 audit
+            # Submit highest-DRAM cold-park reclaim candidates within global inflight budget
+            if deep_reclaim_candidates and len(reclaim_inflight) < max_reclaim_inflight:
+                deep_reclaim_candidates.sort(key=lambda item: item[0], reverse=True)
+                for _cur_m, s_cand, tgt_m, byp in deep_reclaim_candidates:
+                    if len(reclaim_inflight) >= max_reclaim_inflight:
+                        break
+                    s_cand["last_cold_park_t"] = now
+                    s_cand["last_evict_t"] = now
+                    reclaim_inflight[s_cand["lane"]] = reclaim_pool.submit(
+                        cold_park_reclaim, s_cand, tgt_m, byp
+                    )
+
+            tick_work_ms = (time.monotonic() - t_tick_work_start) * 1000.0
+            if len(tick_ms_samples) < 8192:
+                tick_ms_samples.append(tick_work_ms)
+
+            # (8) Non-blocking Telemetry & Optional Background NUMA N2 audit
             if now - last_log_t >= 2.0:
-                for s in slots:
-                    if not s["retired"] and not s["done"] and s["proc"].poll() is None:
-                        nm = vmm_numa_mib(s["proc"].pid)
-                        s["numa_n2_peak_mib"] = max(s["numa_n2_peak_mib"], nm.get("N2", 0.0))
-                ctrl_snap = read_cg_summary(control_cg)
+                watchdog.beat("telemetry")
+                if numa_audit_pool is not None:
+                    if numa_audit_fut is not None and numa_audit_fut.done():
+                        try:
+                            for lane_k, n2_v in numa_audit_fut.result().items():
+                                slots[lane_k]["numa_n2_peak_mib"] = max(slots[lane_k]["numa_n2_peak_mib"], n2_v)
+                        except Exception:
+                            pass
+                        numa_audit_fut = None
+                    if numa_audit_fut is None and not in_congestion:
+                        live_pids = [(s["lane"], s["proc"].pid) for s in slots if not s["retired"] and not s["done"] and s["proc"].poll() is None]
+                        if live_pids:
+                            batch_sz = min(len(live_pids), 16)
+                            batch = [live_pids[(numa_audit_cursor + k) % len(live_pids)] for k in range(batch_sz)]
+                            numa_audit_cursor = (numa_audit_cursor + batch_sz) % len(live_pids)
+                            numa_audit_fut = numa_audit_pool.submit(audit_numa_n2_batch, batch)
+                ctrl_snap = read_slot_fast_stats(control_cg, read_stat=False)
                 n_act = sum(1 for s in live_slots if s["state"] == "ACTIVE" and not s["paused"])
                 n_warm = sum(1 for s in live_slots if s["state"] == "WARM_WAIT")
                 n_cold = sum(1 for s in live_slots if s["state"] == "COLD_PARKED")
                 n_pau = sum(1 for s in live_slots if s["paused"])
+                n_queued = max(0, n - next_release_idx)
                 t_series.append({
                     "t_s": round(elapsed, 2),
                     "parent_cur_mib": round(parent_stat["current_bytes"] / MIB, 1),
                     "ctrl_cur_mib": round(ctrl_snap["current_bytes"] / MIB, 1),
                     "parent_zswap_mib": round(parent_stat["zswap_current_bytes"] / MIB, 1),
                     "parent_swap_mib": round(parent_stat["swap_current_bytes"] / MIB, 1),
+                    "host_mem_avail_mib": pressure["host_mem_avail_mib"],
+                    "host_swap_free_mib": pressure["host_swap_free_mib"],
+                    "mem_psi_some_avg10": pressure["host_mem_psi_some_avg10"],
+                    "mem_psi_full_avg10": pressure["host_mem_psi_full_avg10"],
+                    "io_psi_full_avg10": pressure["host_io_psi_full_avg10"],
+                    "cpu_psi_some_avg10": pressure["host_cpu_psi_some_avg10"],
+                    "swap_in_mibs": pressure["swap_in_mibs"],
+                    "swap_out_mibs": pressure["swap_out_mibs"],
+                    "eff_ratio_high": parent_ratio_high,
+                    "active_cap": active_cap_now,
                     "high_ev": cur_high_ev,
                     "n_active": n_act,
                     "n_warm": n_warm,
                     "n_cold": n_cold,
                     "n_paused": n_pau,
+                    "n_queued": n_queued,
+                    "reclaim_inflight": len(reclaim_inflight),
+                    "api_inflight": api_inflight_cnt,
+                    "tick_ms": round(tick_work_ms, 2),
+                    "bottleneck": pressure["dominant_bottleneck"],
                 })
-                if int(elapsed) % 25 < 2:
+                if (now - last_progress_print_t) >= progress_interval_s:
+                    admit_str = f" admit={last_admit_reason}" if last_admit_reason else ""
                     print(
-                        f"  [t={elapsed:5.0f}s] parent={parent_stat['current_bytes']/MIB:6.1f}/{pool_mib}M "
+                        f"  [t={elapsed:5.0f}s] parent={parent_stat['current_bytes']/MIB:6.1f}/{b_max_lbl} "
                         f"ctrl={ctrl_snap['current_bytes']/MIB:4.1f}M "
-                        f"(zsw={parent_stat['zswap_current_bytes']/MIB:5.1f}M, sw={parent_stat['swap_current_bytes']/MIB:6.1f}M, "
-                        f"hi={cur_high_ev}, oom={parent_stat['events'].get('oom_kill',0)}, "
-                        f"A/W/C/P={n_act}/{n_warm}/{n_cold}/{n_pau}, don={wait_donations_total})",
+                        f"hAvail={pressure['host_mem_avail_mib']/1024:.1f}G "
+                        f"swFree={pressure['host_swap_free_mib']/1024:.1f}G "
+                        f"psi(m={pressure['host_mem_psi_some_avg10']:.0f}/{pressure['host_mem_psi_full_avg10']:.0f}%,"
+                        f"io={pressure['host_io_psi_full_avg10']:.0f}%,cpu={pressure['host_cpu_psi_some_avg10']:.0f}%) "
+                        f"swIO={pressure['swap_in_mibs']:.0f}/{pressure['swap_out_mibs']:.0f}M/s "
+                        f"A/W/C/P/Q={n_act}/{n_warm}/{n_cold}/{n_pau}/{n_queued} cap={active_cap_now} "
+                        f"rq={len(reclaim_inflight)} aq={api_inflight_cnt} tick={tick_work_ms:.1f}ms "
+                        f"bneck={pressure['dominant_bottleneck']}{admit_str}",
                         flush=True,
                     )
+                    last_progress_print_t = now
                 last_log_t = now
 
         # Collect final summary
@@ -1089,7 +1416,9 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
 
         slot_scores = []
         tot_zout = tot_zin = tot_zwb = tot_pout = tot_pin = 0
-        all_parked_samples: list[float] = []
+        tot_parked_cnt = 0
+        tot_parked_sum = 0.0
+        global_parked_min: float | None = None
         for s in slots:
             res = s["result"] or {}
             slot_cg_final = read_cg_summary(s["cg"])
@@ -1099,7 +1428,13 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             tot_zwb += traj_pg["zswpwb"]
             tot_pout += traj_pg["pswpout"]
             tot_pin += traj_pg["pswpin"]
-            all_parked_samples.extend(s["parked_cur_samples"])
+            p_cnt_s = s["parked_cur_count"]
+            p_sum_s = s["parked_cur_sum"]
+            p_min_s = s["parked_cur_min"]
+            tot_parked_cnt += p_cnt_s
+            tot_parked_sum += p_sum_s
+            if p_min_s is not None and (global_parked_min is None or p_min_s < global_parked_min):
+                global_parked_min = p_min_s
             wfb = s["wfb_list"]
             slot_scores.append({
                 "lane": s["lane"],
@@ -1127,8 +1462,8 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "time_active_s": round(s["time_active_s"], 1),
                 "time_warm_wait_s": round(s["time_warm_wait_s"], 1),
                 "time_cold_parked_s": round(s["time_cold_parked_s"], 1),
-                "mean_parked_mib": round(statistics.mean(s["parked_cur_samples"]), 2) if s["parked_cur_samples"] else None,
-                "min_parked_mib": round(min(s["parked_cur_samples"]), 2) if s["parked_cur_samples"] else None,
+                "mean_parked_mib": round(p_sum_s / p_cnt_s, 2) if p_cnt_s > 0 else None,
+                "min_parked_mib": round(p_min_s, 2) if p_min_s is not None else None,
                 "n_preds": s["pred_slot"].n_preds,
                 "numa_n2_cxl_peak_mib": s["numa_n2_peak_mib"],
             })
@@ -1141,7 +1476,10 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         p50s = [r["tool_p50_s"] for r in slot_scores if r["tool_p50_s"] is not None]
         e2e_p95 = round(sorted(e2es)[min(len(e2es) - 1, int(len(e2es) * 0.95))], 3) if e2es else None
         all_ok = all(r["returncode"] == 0 and r["e2e_s"] is not None for r in slot_scores)
-        nominal_ratio = round((n * args.guest_ram_mib) / pool_mib, 2)
+        denom_mib = pool_mib if pool_mib > 0 else max(1.0, pressure_mon.host_mem_total_mib)
+        nominal_ratio = round((n * args.guest_ram_mib) / denom_mib, 2)
+        tick_p95_ms = round(sorted(tick_ms_samples)[min(len(tick_ms_samples) - 1, int(len(tick_ms_samples) * 0.95))], 2) if tick_ms_samples else None
+        tick_max_ms = round(max(tick_ms_samples), 2) if tick_ms_samples else None
 
         summary = {
             "tag": tag,
@@ -1150,7 +1488,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             "n_vms": n,
             "pool_mib": pool_mib,
             "high_mib": high_mib,
-            "guard_mib": pool_mib - high_mib,
+            "guard_mib": (pool_mib - high_mib) if (pool_mib > 0 and high_mib > 0) else 0,
             "zswap_max_mib": zswap_max_mib,
             "guest_ram_mib": args.guest_ram_mib,
             "nominal_oversub_ratio": nominal_ratio,
@@ -1168,10 +1506,28 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             "guest_oom_total": sum(max(0, r["guest_oom_kill"] or 0) for r in slot_scores),
             "max_cxl_n2_mib": max((r["numa_n2_cxl_peak_mib"] for r in slot_scores), default=0.0),
             "parent_peak_mib": round(final_parent["peak_bytes"] / MIB, 2),
-            "overshoot_above_high_mib": round(final_parent["peak_bytes"] / MIB - high_mib, 2),
+            "overshoot_above_high_mib": round(final_parent["peak_bytes"] / MIB - high_mib, 2) if high_mib > 0 else None,
             "parent_swap_peak_mib": round(final_parent["swap_peak_bytes"] / MIB, 2),
             "parent_dram_gib_s": round(parent_dram_gib_s, 2),
             "mean_parent_dram_mib": round((parent_dram_gib_s * 1024.0) / max(1.0, batch_s), 2),
+            "peak_active_running": peak_active_running,
+            "peak_active_total": peak_active_total,
+            "host_pressure_peaks": {
+                "min_host_mem_avail_mib": round(min_host_mem_avail_mib, 1),
+                "min_host_swap_free_mib": round(min_host_swap_free_mib, 1),
+                "max_mem_psi_some_avg10": round(max_mem_psi_some_avg10, 2),
+                "max_mem_psi_full_avg10": round(max_mem_psi_full_avg10, 2),
+                "max_io_psi_full_avg10": round(max_io_psi_full_avg10, 2),
+                "max_cpu_psi_some_avg10": round(max_cpu_psi_some_avg10, 2),
+            },
+            "admission_stats": {
+                "enabled": admission.enabled,
+                "max_active_vms": admission.max_active_vms,
+                "final_active_cap": admission.active_cap,
+                "release_batch_cap": admission.release_batch_cap,
+                "blocked_ticks": admission.blocked_ticks,
+                "block_reasons": admission.block_reasons,
+            },
             "mean_trace_e2e_s": round(statistics.mean(e2es), 3) if e2es else None,
             "p95_trace_e2e_s": e2e_p95,
             "mean_trace_p50_s": round(statistics.mean(p50s), 4) if p50s else None,
@@ -1191,8 +1547,8 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             "three_state_stats": {
                 "cold_park_entries_total": sum(r["cold_park_entries"] for r in slot_scores),
                 "parked_wake_total": sum(r["parked_wake_count"] for r in slot_scores),
-                "mean_parked_vm_mib": round(statistics.mean(all_parked_samples), 2) if all_parked_samples else None,
-                "min_parked_vm_mib": round(min(all_parked_samples), 2) if all_parked_samples else None,
+                "mean_parked_vm_mib": round(tot_parked_sum / tot_parked_cnt, 2) if tot_parked_cnt > 0 else None,
+                "min_parked_vm_mib": round(global_parked_min, 2) if global_parked_min is not None else None,
                 "tot_time_active_s": round(sum(r["time_active_s"] for r in slot_scores), 1),
                 "tot_time_warm_wait_s": round(sum(r["time_warm_wait_s"] for r in slot_scores), 1),
                 "tot_time_cold_parked_s": round(sum(r["time_cold_parked_s"] for r in slot_scores), 1),
@@ -1210,6 +1566,9 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "daemon_cpu_s": daemon_cpu_s,
                 "control_cg_total_cpu_s": ctrl_cg_cpu_s,
                 "epoll_wakeups": epoll_wakeups,
+                "main_loop_tick_p95_ms": tick_p95_ms,
+                "main_loop_tick_max_ms": tick_max_ms,
+                "watchdog_stall_events": watchdog.stall_events,
                 "total_predictions_computed": sum(r["n_preds"] for r in slot_scores),
             },
             "slots": slot_scores,
@@ -1220,13 +1579,17 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         print(json.dumps({k: v for k, v in summary.items() if k != "slots"}, indent=2, ensure_ascii=False), flush=True)
         return summary
     finally:
+        watchdog.stop()
         reclaim_pool.shutdown(wait=False)
+        api_pool.shutdown(wait=False)
+        if numa_audit_pool is not None:
+            numa_audit_pool.shutdown(wait=False)
         selector.close()
         for s in slots:
-            if s.get("paused"):
+            if s.get("paused") and s["proc"].poll() is None:
                 try:
-                    resume_slot(s, time.monotonic())
-                except Exception:
+                    os.kill(s["proc"].pid, signal.SIGCONT)
+                except OSError:
                     pass
             try:
                 s["mux"].close()
@@ -1283,6 +1646,18 @@ def main() -> int:
     p.add_argument("--boot-wave-size", type=int, default=4)
     p.add_argument("--prepared-work-dir", type=str, default="")
     p.add_argument("--tag", type=str, default="")
+    p.add_argument("--control-cpus", type=str, default=CONTROL_CPUS)
+    p.add_argument("--vm-cpus", type=str, default="")
+    p.add_argument("--allow-cpu-oversub", action="store_true")
+    p.add_argument("--max-active-vms", type=int, default=0, help="Max concurrent unpaused ACTIVE VMs (0=auto from VM CPUs)")
+    p.add_argument("--release-batch-cap", type=int, default=0, help="Max VMs released per control tick (0=auto)")
+    p.add_argument("--no-admission-control", action="store_true", help="Disable closed-loop release admission control")
+    p.add_argument("--host-mem-warn-mib", type=float, default=0.0, help="Host MemAvailable warn threshold MiB (0=auto)")
+    p.add_argument("--host-mem-floor-mib", type=float, default=0.0, help="Host MemAvailable emergency floor MiB (0=auto)")
+    p.add_argument("--watchdog-stall-s", type=float, default=10.0, help="Main-loop watchdog stall threshold in seconds")
+    p.add_argument("--progress-interval-s", type=float, default=25.0, help="Periodic progress log interval in seconds")
+    p.add_argument("--numa-audit", dest="numa_audit", action="store_true", default=None)
+    p.add_argument("--no-numa-audit", dest="numa_audit", action="store_false")
     p.add_argument("--limit-nofile", type=int, default=default_target_nofile())
     p.add_argument("--no-auto-raise-nofile", action="store_true", default=not default_auto_raise_nofile())
     args = p.parse_args()

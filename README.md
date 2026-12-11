@@ -54,6 +54,7 @@ PhaseTiering-v3/
 │   │   ├── pt_v35_daemon.py           # [主系统] v3.5 单进程统一控制面 + 三态驻留 + 零 OOM 治理 + 波次启动
 │   │   ├── pt_v34_daemon.py           # [底座] v3.4 单进程 epoll + virtio-vsock 多路复用与语义回收原语
 │   │   ├── fd_limits.py               # 启动前文件描述符用量估算、RLIMIT_NOFILE 自动提限与生效软上限校验
+│   │   ├── host_pressure.py           # 宿主级内存/Swap/PSI 压力融合、闭环放行准入、AIMD 并发治理与主循环看门狗
 │   │   ├── pt_v34_shared_predictor.py # 共享只读 FrozenProfile v1.6.3 加载器（懒隔离离线依赖）
 │   │   └── libhost_pm.c               # 宿主机 GPA->HVA pagemap 翻译与 process_madvise(MADV_PAGEOUT) 库
 │   ├── guest/
@@ -133,5 +134,6 @@ sudo python3 experiments/v3.5_three_state_density/run_v35_matrix.py --matrix exp
 
 - **宿主机内核**：Linux `6.10+`（cgroup v2、KVM/EPT、`zswap` + `zstd`、`process_madvise(MADV_PAGEOUT)`）
 - **VMM**：Cloud Hypervisor（支持 `--balloon free_page_reporting=on`、`--vsock` 与 HTTP `vm.pause` / `vm.resume` API）
-- **慢层介质**：宿主机本地 NVMe SSD Swap（生产建议 Swap 容量显著大于 DRAM 池以充分释放 `COLD-PARKED` 超售倍率）
+- **慢层介质**：宿主机本地 NVMe SSD Swap（生产建议 Swap 容量显著大于 DRAM 池以充分释放 `COLD-PARKED` 超售倍率；千台级高密建议预留 ≥ `0.5 GiB/VM` 有效 Swap 余量，启动前会输出宿主内存/Swap 余量预检提示）
 - **文件描述符上限（高并发必填）**：控制面为每台活跃虚拟机持久持有 `3` 个 FD（`vsock` 连接、`/proc/<pid>/pagemap`、`pidfd`；父进程在拉起 VMM 后立即关闭 `vm.log` 句柄）。systemd 服务或受限容器默认 `1024` 软上限会在 ~250–330 台并发时触发 `pidfd_open()` `Errno 24 (EMFILE)`，建议在服务单元显式配置 `LimitNOFILE=65536`（或 `ulimit -n 65536`）。控制面启动前会自动按目标并发估算描述符需求、尝试提升 `RLIMIT_NOFILE` 并复核实际生效软上限；若受硬上限或权限限制无法满足，将直接中止并报告所需最小/推荐上限（也可通过 `python3 src/host/fd_limits.py --n-vms 330` 独立预检）。
+- **千台级高密与 `memory.max/high=max` 部署**：`pt_v35_daemon.py` 支持 `--pool-mib 0 --high-mib 0 --swap-max-mib 0`（对应 cgroup `max`）及 `--vm-cpus` / `--allow-cpu-oversub`。控制面通过 `host_pressure.py` 融合宿主 `/proc/meminfo` 与 `/proc/pressure/{memory,io,cpu}` 实时信号，即使 `stagger_s=0` 也会基于活跃并发上限（`--max-active-vms` + AIMD 动态伸缩）、内存/Swap 余量与 PSI 实施闭环放行准入；所有易阻塞操作（`vm.pause`/`vm.resume` HTTP API、refault `pagemap` 扫描、可选 NUMA 审计）均已移出主 epoll 线程，并配备独立 `ControllerWatchdog`（`--watchdog-stall-s`，默认 `10s`）在主循环卡顿时自动输出实时 Python 调用栈、内核 `wchan` 与 Memory/IO/CPU PSI 归因。
