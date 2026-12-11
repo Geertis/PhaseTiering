@@ -234,8 +234,32 @@ def read_cg_summary(cg: Path) -> dict[str, Any]:
     }
 
 
+def read_parent_fast_stats(cg: Path) -> dict[str, Any]:
+    """
+    Lock-free parent cgroup snapshot for the main epoll loop.
+    Reads ONLY page_counter/atomic files (memory.current, memory.peak,
+    memory.swap.current, memory.zswap.current, memory.events, memory.pressure)
+    and deliberately skips memory.stat and cpu.stat so it NEVER invokes
+    cgroup_rstat_flush() or contends on global cgroup_rstat_lock!
+    """
+    def rint(name: str) -> int:
+        try:
+            return int((cg / name).read_text().strip())
+        except (OSError, ValueError):
+            return 0
+
+    return {
+        "current_bytes": rint("memory.current"),
+        "peak_bytes": rint("memory.peak"),
+        "swap_current_bytes": rint("memory.swap.current"),
+        "zswap_current_bytes": rint("memory.zswap.current"),
+        "psi_some_total_us": read_psi_some_total_us(cg),
+        "events": read_kv(cg / "memory.events"),
+    }
+
+
 def read_slot_paging(cg: Path) -> dict[str, int]:
-    """Lightweight 1-file paging counter read for release/done/EV END accounting."""
+    """Read paging counters from memory.stat (invoke from background stat_pool, not main epoll thread)."""
     stat = read_kv(cg / "memory.stat")
     return {
         k: stat.get(k, 0)
@@ -243,17 +267,42 @@ def read_slot_paging(cg: Path) -> dict[str, int]:
     }
 
 
+def read_slot_mem_stat_batch(lane_cgs: list[tuple[int, Path]]) -> dict[int, dict[str, int]]:
+    """Background 1-worker helper: refresh memory.stat off the main epoll thread."""
+    out: dict[int, dict[str, int]] = {}
+    keys = ("shmem", "zswpout", "zswpin", "zswpwb", "pswpout", "pswpin")
+    for lane, cg in lane_cgs:
+        raw = read_kv(cg / "memory.stat")
+        if raw:
+            out[lane] = {k: raw.get(k, 0) for k in keys}
+    return out
+
+
+def estimate_slot_shmem_mib(cs: dict[str, Any]) -> float:
+    """
+    Estimate slot shmem MiB without requiring synchronous memory.stat reads.
+    Uses async-cached shmem clamped by live lock-free memory.current, or falls
+    back to (memory.current - 6 MiB kernel floor) until first async stat arrives.
+    """
+    cur_bytes = cs.get("current_bytes", 0)
+    st = cs.get("stat") or {}
+    sh = st.get("shmem", 0)
+    if sh > 0:
+        return min(cur_bytes, sh) / MIB
+    return max(0.0, (cur_bytes / MIB) - 6.0)
+
+
 def read_slot_fast_stats(
     cg: Path,
     *,
-    read_stat: bool = True,
+    read_stat: bool = False,
     prev_stat: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """
     Fast per-slot cgroup read for high-N control ticks:
-      - read_stat=False (COLD_PARKED): 1 O(1) read of memory.current (zero rstat flush!)
-      - read_stat=True (ACTIVE / WARM_WAIT): 2 reads (memory.current + memory.stat)
-    Cuts per-tick cgroup syscalls by 4.5x-9x vs full read_cg_summary().
+      - read_stat=False (default): 1 lock-free O(1) read of memory.current
+        (ZERO cgroup_rstat_flush / ZERO cgroup_rstat_lock contention!)
+      - read_stat=True: also reads memory.stat (use only off-thread or tiny N).
     """
     try:
         cur_bytes = int((cg / "memory.current").read_text().strip())
@@ -955,7 +1004,7 @@ def submit_resume_async(api_pool: ThreadPoolExecutor, slot: dict[str, Any], time
     return True
 
 
-def harvest_api_result(slot: dict[str, Any], now: float) -> bool:
+def harvest_api_result(slot: dict[str, Any], now: float, *, batch_start_t: float = 0.0) -> bool:
     """Apply completed async pause/resume worker result on the main thread (zero data races)."""
     fut: Future | None = slot.get("api_inflight")
     if fut is None or not fut.done():
@@ -972,6 +1021,7 @@ def harvest_api_result(slot: dict[str, Any], now: float) -> bool:
         slot["paused"] = True
         slot["pause_method"] = res["method"]
         slot["pause_started_t"] = ts
+        slot["pause_started_call_id"] = slot.get("cur_call_id", 0)
         slot["pause_count"] += 1
         if res["method"] == "vm.pause":
             if len(slot["pause_api_ms_list"]) < 4096:
@@ -980,15 +1030,27 @@ def harvest_api_result(slot: dict[str, Any], now: float) -> bool:
             slot["sigstop_fallback_count"] += 1
         return True
     if op == "resume":
-        dur = max(0.0, ts - slot["pause_started_t"])
+        started_t = slot["pause_started_t"]
+        dur = max(0.0, ts - started_t)
         if res.get("ok") and res.get("method") == "vm.pause":
             if len(slot["resume_api_ms_list"]) < 4096:
                 slot["resume_api_ms_list"].append(res["api_ms"])
         slot["paused"] = False
         slot["pause_method"] = None
         slot["paused_total_s"] += dur
+        slot["cur_step_paused_s"] = slot.get("cur_step_paused_s", 0.0) + dur
+        slot["max_step_paused_s"] = max(slot.get("max_step_paused_s", 0.0), slot["cur_step_paused_s"])
         slot["pause_max_slice_s"] = max(slot["pause_max_slice_s"], dur)
         slot["last_resume_t"] = ts
+        ev_list = slot.get("pause_events")
+        if isinstance(ev_list, list) and len(ev_list) < 256:
+            ev_list.append({
+                "call_id": slot.get("pause_started_call_id", slot.get("cur_call_id", 0)),
+                "pause_t_s": round(max(0.0, started_t - batch_start_t), 3) if batch_start_t > 0.0 else round(started_t, 3),
+                "resume_t_s": round(max(0.0, ts - batch_start_t), 3) if batch_start_t > 0.0 else round(ts, 3),
+                "dur_s": round(dur, 3),
+                "method": res.get("method"),
+            })
         return True
     return False
 
@@ -1127,6 +1189,9 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
     max_reclaim_inflight = reclaim_workers * 2
     reclaim_pool = ThreadPoolExecutor(max_workers=reclaim_workers)
     api_pool = ThreadPoolExecutor(max_workers=min(16, max(4, n // 32)))
+    stat_pool = ThreadPoolExecutor(max_workers=1)
+    stat_fut: Future | None = None
+    stat_bg_cursor = 0
     numa_audit_enabled = bool(getattr(args, "numa_audit", None)) if getattr(args, "numa_audit", None) is not None else (has_numa_node2() and n <= 64)
     numa_audit_pool = ThreadPoolExecutor(max_workers=1) if numa_audit_enabled else None
     numa_audit_fut: Future | None = None
@@ -1266,6 +1331,10 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "pause_started_t": 0.0,
                 "last_resume_t": 0.0,
                 "paused_total_s": 0.0,
+                "cur_step_paused_s": 0.0,
+                "max_step_paused_s": 0.0,
+                "pause_started_call_id": 0,
+                "pause_events": [],
                 "pause_max_slice_s": 0.0,
                 "pause_count": 0,
                 "sigstop_fallback_count": 0,
@@ -1274,6 +1343,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "api_inflight": None,
                 "api_pending_op": None,
                 "_cg_cache": {"memory.low": "0", "memory.zswap.max": "max"},
+                "_async_stat": {"shmem": 0, "zswpout": 0, "zswpin": 0, "zswpwb": 0, "pswpout": 0, "pswpin": 0},
                 "last_stat_t": 0.0,
                 "retire_wait_since": 0.0,
                 "donation_count": 0,
@@ -1333,7 +1403,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
         ctrl_cpu_start = read_cg_summary(control_cg)["cpu_usage_usec"]
         daemon_proc_cpu_start = time.process_time_ns()
         main_thread_cpu_start = time.thread_time_ns()
-        parent_init = read_cg_summary(cg_root)
+        parent_init = read_parent_fast_stats(cg_root)
         pressure_mon = HostPressureMonitor(
             pool_bytes=pool_bytes,
             high_bytes=high_bytes,
@@ -1400,7 +1470,14 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     pass
             for s in slots:
                 if s["api_inflight"] is not None and s["api_inflight"].done():
-                    harvest_api_result(s, now)
+                    harvest_api_result(s, now, batch_start_t=t_batch_start)
+            if stat_fut is not None and stat_fut.done():
+                try:
+                    for lane_k, st_d in stat_fut.result().items():
+                        slots[lane_k]["_async_stat"] = st_d
+                except Exception:
+                    pass
+                stat_fut = None
 
             # (1) Drain ALL incoming virtio-vsock events/responses immediately via epoll!
             if ready:
@@ -1420,6 +1497,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             s["pred_slot"].feed_vsock_phase_event(ev_type, cid, g_mono_ns / 1e9)
                             if ev_type == "START":
                                 s["cur_call_id"] = cid
+                                s["cur_step_paused_s"] = 0.0
                                 s["state"] = "ACTIVE"
                                 s["wait_exhausted_cid"] = -1
                                 if s["priority"] == 0:
@@ -1427,7 +1505,8 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                                 if cid >= 2:
                                     s["active_wfb"] = {"cid": cid, "t0": now, "faults0": s["faults_last_wait"], "done": False}
                             elif ev_type == "END":
-                                pg_tmp = read_slot_paging(s["cg"])
+                                # Use async-cached memory.stat (ZERO synchronous cgroup_rstat_flush on main thread!)
+                                pg_tmp = s["_async_stat"]
                                 faults_now = pg_tmp["zswpin"] + pg_tmp["pswpin"]
                                 s["cur_call_id"] = cid
                                 s["state"] = "WAIT"
@@ -1493,7 +1572,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             s["replay_finishing"] = True
                             if s["paused"]:
                                 submit_resume_async(api_pool, s)
-                            s["paging_at_done"] = read_slot_paging(s["cg"])
+                            s["paging_at_done"] = dict(s["_async_stat"])
                             s["awaiting_result"] = True
                             s["mux"].send_cmd(b"READFILE /mnt/workload/out/result.json\n")
                             sync_mux_events(selector, s)
@@ -1573,8 +1652,9 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         break
                     s = slots[next_release_idx]
                     s["released"] = True
+                    s["cur_step_paused_s"] = 0.0
                     s["state"] = "ACTIVE"
-                    s["paging_at_release"] = read_slot_paging(s["cg"])
+                    s["paging_at_release"] = dict(s["_async_stat"])
                     s["mux"].send_cmd(b"RUN /mnt/workload/tmp/replay_v34.sh\n")
                     sync_mux_events(selector, s)
                     released_this_tick += 1
@@ -1640,9 +1720,9 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     s["mux"].send_cmd(b"SCAN v32 65536\n")
                     sync_mux_events(selector, s)
 
-            # (5) Read parent cgroup + host-wide pressure + strided fast slot stats
+            # (5) Lock-free parent cgroup + host-wide pressure + lock-free slot stats
             watchdog.beat("pressure_stats")
-            parent_stat = read_cg_summary(cg_root)
+            parent_stat = read_parent_fast_stats(cg_root)
             parent_dram_gib_s += (parent_stat["current_bytes"] / GIB) * dt
             pressure = pressure_mon.sample(parent_stat, now=now)
             parent_ratio_max = pressure["eff_ratio_max"]
@@ -1664,6 +1744,15 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         congestion_clear_since = 0.0
 
             live_unretired = [s for s in slots if not s["retired"] and not s["done"]]
+            if stat_fut is None and live_unretired:
+                bg_sz = min(len(live_unretired), 32)
+                bg_batch = [
+                    (live_unretired[(stat_bg_cursor + k) % len(live_unretired)]["lane"], live_unretired[(stat_bg_cursor + k) % len(live_unretired)]["cg"])
+                    for k in range(bg_sz)
+                ]
+                stat_bg_cursor = (stat_bg_cursor + bg_sz) % len(live_unretired)
+                stat_fut = stat_pool.submit(read_slot_mem_stat_batch, bg_batch)
+
             if len(live_unretired) <= slot_stat_budget:
                 to_sample = live_unretired
             else:
@@ -1673,12 +1762,12 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     to_sample.append(live_unretired[stat_cursor % total_live])
                     stat_cursor = (stat_cursor + 1) % total_live
             for s in to_sample:
-                prev_cs = slot_stats.get(s["lane"])
-                cs = read_slot_fast_stats(s["cg"], read_stat=True, prev_stat=(prev_cs["stat"] if prev_cs else None))
+                # ZERO synchronous memory.stat on main thread: 1 lock-free memory.current read!
+                cs = read_slot_fast_stats(s["cg"], read_stat=False, prev_stat=s["_async_stat"])
                 slot_stats[s["lane"]] = cs
                 dt_s = max(1e-3, now - s["last_stat_t"]) if s["last_stat_t"] > 0.0 else dt
                 s["last_stat_t"] = now
-                shmem_mib = cs["stat"]["shmem"] / MIB
+                shmem_mib = estimate_slot_shmem_mib(cs)
                 s["growth_mibs"] = (shmem_mib - s["prev_shmem_mib"]) / dt_s
                 s["prev_shmem_mib"] = shmem_mib
                 if s["released"]:
@@ -1707,13 +1796,13 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         and w["priority"] >= min_active_prio
                         and w["lane"] not in reclaim_inflight
                         and (now - w["last_evict_t"]) >= 0.35
-                        and (slot_stats.get(w["lane"], {}).get("stat", {}).get("shmem", 0) / MIB) > 80.0
+                        and estimate_slot_shmem_mib(slot_stats.get(w["lane"], {})) > 80.0
                     ]
-                    donors.sort(key=lambda w: slot_stats[w["lane"]]["stat"]["shmem"], reverse=True)
+                    donors.sort(key=lambda w: estimate_slot_shmem_mib(slot_stats[w["lane"]]), reverse=True)
                     for w in donors:
                         if len(reclaim_inflight) >= max_reclaim_inflight:
                             break
-                        sh_w = slot_stats[w["lane"]]["stat"]["shmem"] / MIB
+                        sh_w = estimate_slot_shmem_mib(slot_stats[w["lane"]])
                         w["last_evict_t"] = now
                         w["donation_count"] += 1
                         wait_donations_total += 1
@@ -1786,7 +1875,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     cs = slot_stats.get(s["lane"])
                     if cs is None:
                         continue
-                    shmem_mib = cs["stat"]["shmem"] / MIB
+                    shmem_mib = estimate_slot_shmem_mib(cs)
 
                     if s["paused"]:
                         set_slot_cg(s, "memory.low", "0")
@@ -1940,6 +2029,8 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "wfb_mean_pages": round(statistics.mean(wfb), 1) if wfb else 0.0,
                 "pause_count": s["pause_count"],
                 "paused_total_s": round(s["paused_total_s"], 3),
+                "max_step_paused_s": round(s["max_step_paused_s"], 3),
+                "pause_events": s["pause_events"],
                 "sigstop_fallback_count": s["sigstop_fallback_count"],
                 "mean_pause_api_ms": round(statistics.mean(s["pause_api_ms_list"]), 2) if s["pause_api_ms_list"] else None,
                 "donation_count": s["donation_count"],
@@ -2030,6 +2121,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
         watchdog.stop()
         reclaim_pool.shutdown(wait=False)
         api_pool.shutdown(wait=False)
+        stat_pool.shutdown(wait=False)
         if numa_audit_pool is not None:
             numa_audit_pool.shutdown(wait=False)
         selector.close()

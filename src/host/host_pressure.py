@@ -140,20 +140,32 @@ def compute_host_mem_ratio_high(
     *,
     warn_mib: float | None = None,
     floor_mib: float | None = None,
+    host_unbounded: bool = False,
 ) -> tuple[float, float, float]:
     """
     Map host MemAvailable to a normalized high-watermark pressure ratio aligned
     with PhaseTiering's cgroup thresholds (0.65 park / 0.75 zswap bypass / 0.85
     admit-gate & wait-donation / 0.93 congestion / >=1.00 emergency floor).
 
+    In host-unbounded deployments (cgroup memory.high=max), scale warn_mib
+    proportionally to MemTotal (25% free -> ~75% used starts proactive cold
+    parking) without the 64 GiB shared-host cap so 1 TiB+ servers drain parked
+    VMs well before DRAM approaches 94% utilization.
+
     Returns (host_ratio_high, warn_mib, floor_mib).
     """
     if mem_total_mib <= 0.0:
         return 0.0, 0.0, 0.0
     if floor_mib is None or floor_mib <= 0.0:
-        floor_mib = min(16384.0, max(2048.0, 0.04 * mem_total_mib))
+        if host_unbounded:
+            floor_mib = max(4096.0, 0.05 * mem_total_mib)
+        else:
+            floor_mib = min(16384.0, max(2048.0, 0.04 * mem_total_mib))
     if warn_mib is None or warn_mib <= 0.0:
-        warn_mib = min(65536.0, max(8192.0, 0.12 * mem_total_mib))
+        if host_unbounded:
+            warn_mib = max(8192.0, 0.25 * mem_total_mib)
+        else:
+            warn_mib = min(65536.0, max(8192.0, 0.12 * mem_total_mib))
     if warn_mib <= floor_mib + 512.0:
         warn_mib = floor_mib + max(1024.0, 0.04 * mem_total_mib)
 
@@ -316,11 +328,13 @@ class HostPressureMonitor:
         swap_out_mibs = (d_pout * PAGE_BYTES) / (MIB * dt)
 
         # 3. Host-wide memory ratio & PSI elevation
+        host_unbounded = (self.high_bytes <= 0)
         host_ratio_high, warn_mib, floor_mib = compute_host_mem_ratio_high(
             mem_tot_mib,
             mem_avail_mib,
             warn_mib=self.host_mem_warn_mib,
             floor_mib=self.host_mem_floor_mib,
+            host_unbounded=host_unbounded,
         )
         # If host memory PSI itself is severe (e.g., NUMA/compaction stall),
         # elevate host_ratio_high even before MemAvailable crosses floor_mib.
@@ -358,7 +372,10 @@ class HostPressureMonitor:
         swap_blocks_admission = cg_swap_tight or host_swap_blocks_admit
         swap_critical = cg_swap_critical or host_swap_critical
 
-        # 5. Unified congestion signal (works for BOTH bounded cgroup AND memory.max/high=max!)
+        # 5. Unified congestion signal + separate severe pause trigger
+        # For host-unbounded servers, reserve active VM pausing for genuine severe
+        # pressure (high PSI, critical floor, or >=0.96 ratio) while idle-peer
+        # reclamation and admission gating already absorb moderate pressure at 0.65-0.95.
         raw_congested = (
             (d_high > 0)
             or (eff_ratio_high >= 0.93)
@@ -366,6 +383,15 @@ class HostPressureMonitor:
             or (mem_tot_mib > 0.0 and mem_avail_mib < floor_mib)
             or (mp["full_avg10"] >= 5.0)
             or (mp["some_avg10"] >= 25.0)
+            or swap_critical
+        )
+        severe_pause_pressure = (
+            (d_high > 0)
+            or (not host_unbounded and raw_congested)
+            or (eff_ratio_high >= 0.96)
+            or (mem_tot_mib > 0.0 and mem_avail_mib < floor_mib * 1.25)
+            or (mp["full_avg10"] >= 5.0)
+            or (mp["some_avg10"] >= 20.0)
             or swap_critical
         )
 
@@ -426,6 +452,7 @@ class HostPressureMonitor:
             "swap_blocks_admission": swap_blocks_admission,
             "swap_critical": swap_critical,
             "raw_congested": raw_congested,
+            "severe_pause_pressure": severe_pause_pressure,
             "dominant_bottleneck": dominant,
         }
 
@@ -452,14 +479,16 @@ class AdmissionAndConcurrencyController:
         vm_host_cpus: int,
         vcpus_per_vm: int = 2,
         max_active_vms: int = 0,
-        min_active_vms: int = 2,
+        min_active_vms: int = 0,
         release_batch_cap: int = 0,
         enabled: bool = True,
-        admit_mem_high_ratio: float = 0.80,
+        admit_mem_high_ratio: float = 0.82,
         admit_max_mem_psi_some: float = 15.0,
         admit_max_mem_psi_full: float = 3.0,
         admit_max_io_psi_full: float = 25.0,
         admit_max_cpu_psi_some: float = 40.0,
+        aimd_backoff_cooldown_s: float = 3.0,
+        aimd_recover_cooldown_s: float = 2.0,
     ) -> None:
         self.n_vms = max(1, int(n_vms))
         self.vm_host_cpus = max(1, int(vm_host_cpus))
@@ -471,7 +500,14 @@ class AdmissionAndConcurrencyController:
             self.max_active_vms = min(self.n_vms, int(max_active_vms))
         else:
             self.max_active_vms = min(self.n_vms, cpu_derived_cap)
-        self.min_active_vms = min(self.max_active_vms, max(1, int(min_active_vms)))
+        if min_active_vms > 0:
+            self.min_active_vms = min(self.max_active_vms, max(1, int(min_active_vms)))
+        elif self.max_active_vms > 32:
+            # Never collapse active_cap down to 2 on large many-core hosts (avoids
+            # starving hundreds of paused VMs past 300s step deadlines!).
+            self.min_active_vms = min(self.max_active_vms, max(16, int(self.max_active_vms * 0.25)))
+        else:
+            self.min_active_vms = min(self.max_active_vms, 2)
         self.active_cap = self.max_active_vms
 
         if release_batch_cap > 0:
@@ -485,8 +521,12 @@ class AdmissionAndConcurrencyController:
         self.admit_max_mem_psi_full = float(admit_max_mem_psi_full)
         self.admit_max_io_psi_full = float(admit_max_io_psi_full)
         self.admit_max_cpu_psi_some = float(admit_max_cpu_psi_some)
+        self.aimd_backoff_cooldown_s = max(0.5, float(aimd_backoff_cooldown_s))
+        self.aimd_recover_cooldown_s = max(0.5, float(aimd_recover_cooldown_s))
 
-        self._last_aimd_t = 0.0
+        self._last_backoff_t = 0.0
+        self._last_recover_t = 0.0
+        self.min_active_cap_observed = self.active_cap
         self.blocked_ticks = 0
         self.block_reasons: dict[str, int] = {}
 
@@ -495,20 +535,18 @@ class AdmissionAndConcurrencyController:
         if not self.enabled:
             self.active_cap = self.max_active_vms
             return self.active_cap
-        if (now - self._last_aimd_t) < 1.0:
-            return self.active_cap
-        self._last_aimd_t = now
 
         severe = (
-            in_congestion
+            pressure.get("severe_pause_pressure", False)
             or pressure["swap_critical"]
-            or pressure["eff_ratio_high"] >= 0.90
+            or pressure["eff_ratio_high"] >= 0.94
             or pressure["host_mem_psi_full_avg10"] >= 5.0
             or pressure["host_mem_psi_some_avg10"] >= 25.0
             or pressure["host_io_psi_full_avg10"] >= 35.0
         )
         moderate = (
-            pressure["eff_ratio_high"] >= 0.82
+            in_congestion
+            or pressure["eff_ratio_high"] >= 0.85
             or pressure["swap_blocks_admission"]
             or pressure["host_mem_psi_some_avg10"] >= self.admit_max_mem_psi_some
             or pressure["host_io_psi_full_avg10"] >= self.admit_max_io_psi_full
@@ -517,7 +555,7 @@ class AdmissionAndConcurrencyController:
         calm = (
             not in_congestion
             and not pressure["swap_blocks_admission"]
-            and pressure["eff_ratio_high"] < 0.72
+            and pressure["eff_ratio_high"] < 0.78
             and pressure["host_mem_psi_some_avg10"] < 8.0
             and pressure["host_mem_psi_full_avg10"] < 1.0
             and pressure["host_io_psi_full_avg10"] < 12.0
@@ -525,12 +563,19 @@ class AdmissionAndConcurrencyController:
         )
 
         if severe:
-            self.active_cap = max(self.min_active_vms, int(self.active_cap * 0.75))
+            if (now - self._last_backoff_t) >= self.aimd_backoff_cooldown_s:
+                self._last_backoff_t = now
+                self.active_cap = max(self.min_active_vms, int(self.active_cap * 0.85))
         elif moderate:
-            self.active_cap = max(self.min_active_vms, int(self.active_cap * 0.90))
+            if (now - self._last_backoff_t) >= self.aimd_backoff_cooldown_s:
+                self._last_backoff_t = now
+                self.active_cap = max(self.min_active_vms, int(self.active_cap * 0.93))
         elif calm and self.active_cap < self.max_active_vms:
-            step = max(1, min(8, self.max_active_vms // 20))
-            self.active_cap = min(self.max_active_vms, self.active_cap + step)
+            if (now - self._last_recover_t) >= self.aimd_recover_cooldown_s:
+                self._last_recover_t = now
+                step = max(2, min(16, self.max_active_vms // 10))
+                self.active_cap = min(self.max_active_vms, self.active_cap + step)
+        self.min_active_cap_observed = min(self.min_active_cap_observed, self.active_cap)
         return self.active_cap
 
     def can_admit(
