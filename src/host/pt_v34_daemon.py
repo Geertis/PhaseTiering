@@ -28,6 +28,7 @@ import argparse
 from concurrent.futures import Future, ThreadPoolExecutor
 import ctypes
 import errno
+import http.client
 import json
 import os
 from pathlib import Path
@@ -54,6 +55,7 @@ V34_DIR = Path(os.environ.get("PHASETIERING_V34_OUT", str(REPO_ROOT / "results" 
 if str(HOST_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(HOST_SRC_DIR))
 
+from residency_io import ResidencyWriter  # noqa: E402
 from fd_limits import (  # noqa: E402
     DEFAULT_TARGET_NOFILE,
     InsufficientFDLimitError,
@@ -321,19 +323,6 @@ def read_slot_fast_stats(
     return {"current_bytes": cur_bytes, "stat": st}
 
 
-def set_slot_cg(slot: dict[str, Any], filename: str, value: str) -> bool:
-    """Write a per-slot cgroup control file only when its desired value changed."""
-    cache: dict[str, str] = slot.setdefault("_cg_cache", {})
-    if cache.get(filename) == value:
-        return False
-    try:
-        (slot["cg"] / filename).write_text(value)
-        cache[filename] = value
-        return True
-    except OSError:
-        return False
-
-
 def has_numa_node2() -> bool:
     return Path("/sys/devices/system/node/node2").exists()
 
@@ -375,6 +364,23 @@ def vmm_numa_mib(pid: int) -> dict[str, float]:
     return {k: round(v / MIB, 2) for k, v in sorted(out.items())}
 
 
+def vm_is_running(sock_path: Path, timeout_s: float) -> bool:
+    """Disambiguate a lost resume reply or a SIGSTOP-only pause."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout_s)
+            sock.connect(str(sock_path))
+            sock.sendall(b"GET /api/v1/vm.info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            with http.client.HTTPResponse(sock) as response:
+                response.begin()
+                if response.status != 200:
+                    return False
+                info = json.loads(response.read())
+                return isinstance(info, dict) and info.get("state") == "Running"
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
 def ch_api_put(sock_path: Path, endpoint: str, timeout_s: float = 1.0) -> tuple[int, float]:
     t0 = time.monotonic()
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -392,7 +398,7 @@ def ch_api_put(sock_path: Path, endpoint: str, timeout_s: float = 1.0) -> tuple[
         status_line = resp.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
         code = int(status_line.split()[1]) if len(status_line.split()) >= 2 else 0
         return code, round((time.monotonic() - t0) * 1000.0, 2)
-    except OSError:
+    except (OSError, ValueError):
         return 0, round((time.monotonic() - t0) * 1000.0, 2)
     finally:
         s.close()
@@ -960,23 +966,13 @@ def pause_slot_worker(api_sock: Path, pid: int, timeout_s: float = 0.5) -> dict[
 
 def resume_slot_worker(api_sock: Path, pid: int, method: str | None, timeout_s: float = 0.5) -> dict[str, Any]:
     """Blocking VMM resume helper designed to run on a dedicated async api_pool worker."""
-    ok = False
-    ms = 0.0
     if method == "sigstop":
         try:
             os.kill(pid, signal.SIGCONT)
-            ok = True
         except OSError:
-            ok = False
-        _, ms = ch_api_put(api_sock, "vm.resume", timeout_s=timeout_s)
-    elif method == "vm.pause":
-        code, ms = ch_api_put(api_sock, "vm.resume", timeout_s=timeout_s)
-        ok = (code == 204)
-        if not ok:
-            try:
-                os.kill(pid, signal.SIGCONT)
-            except OSError:
-                pass
+            return {"op": "resume", "ok": False, "method": method, "api_ms": 0, "ts": time.monotonic()}
+    code, ms = ch_api_put(api_sock, "vm.resume", timeout_s=timeout_s)
+    ok = code == 204 or vm_is_running(api_sock, timeout_s)
     return {"op": "resume", "ok": ok, "method": method, "api_ms": ms, "ts": time.monotonic()}
 
 
@@ -1021,7 +1017,8 @@ def harvest_api_result(slot: dict[str, Any], now: float, *, batch_start_t: float
         slot["paused"] = True
         slot["pause_method"] = res["method"]
         slot["pause_started_t"] = ts
-        slot["pause_started_call_id"] = slot.get("cur_call_id", 0)
+        slot["pause_started_call_id"] = res.get("call_id", slot.get("cur_call_id", 0))
+        slot["pause_prior_s"] = res.get("used_s", slot.get("cur_step_paused_s", 0.0))
         slot["pause_count"] += 1
         if res["method"] == "vm.pause":
             if len(slot["pause_api_ms_list"]) < 4096:
@@ -1029,17 +1026,19 @@ def harvest_api_result(slot: dict[str, Any], now: float, *, batch_start_t: float
         else:
             slot["sigstop_fallback_count"] += 1
         return True
-    if op == "resume":
+    if op == "resume" and res.get("ok"):
         started_t = slot["pause_started_t"]
         dur = max(0.0, ts - started_t)
-        if res.get("ok") and res.get("method") == "vm.pause":
+        if res.get("method") == "vm.pause":
             if len(slot["resume_api_ms_list"]) < 4096:
                 slot["resume_api_ms_list"].append(res["api_ms"])
         slot["paused"] = False
         slot["pause_method"] = None
         slot["paused_total_s"] += dur
-        slot["cur_step_paused_s"] = slot.get("cur_step_paused_s", 0.0) + dur
-        slot["max_step_paused_s"] = max(slot.get("max_step_paused_s", 0.0), slot["cur_step_paused_s"])
+        cumulative = slot.get("pause_prior_s", 0.0) + dur
+        if slot["pause_started_call_id"] == slot.get("cur_call_id", 0):
+            slot["cur_step_paused_s"] = cumulative
+        slot["max_step_paused_s"] = max(slot.get("max_step_paused_s", 0.0), cumulative)
         slot["pause_max_slice_s"] = max(slot["pause_max_slice_s"], dur)
         slot["last_resume_t"] = ts
         ev_list = slot.get("pause_events")
@@ -1049,6 +1048,9 @@ def harvest_api_result(slot: dict[str, Any], now: float, *, batch_start_t: float
                 "pause_t_s": round(max(0.0, started_t - batch_start_t), 3) if batch_start_t > 0.0 else round(started_t, 3),
                 "resume_t_s": round(max(0.0, ts - batch_start_t), 3) if batch_start_t > 0.0 else round(ts, 3),
                 "dur_s": round(dur, 3),
+                "resume_retries": res.get("resume_retries", 0),
+                "resume_request_s": round(res["resume_request_t"] - batch_start_t, 3) if "resume_request_t" in res else None,
+                "deadline_s": round(res["deadline"] - batch_start_t, 3) if "deadline" in res else None,
                 "method": res.get("method"),
             })
         return True
@@ -1058,7 +1060,8 @@ def harvest_api_result(slot: dict[str, Any], now: float, *, batch_start_t: float
 def emergency_reclaim_slot(slot: dict[str, Any], need_mib: float) -> dict[str, Any]:
     if slot.get("done") or slot.get("retired") or slot.get("replay_finishing"):
         return {"emergency": True, "reclaim_mib": 0.0, "aborted": True, "evict_cid": slot["cur_call_id"]}
-    if slot.get("state") == "ACTIVE" and not slot.get("paused"):
+    resumed = slot.get("resume_future")
+    if slot.get("state") == "ACTIVE" and (not slot.get("paused") or (resumed and resumed.done())):
         return {"emergency": True, "reclaim_mib": 0.0, "aborted_active": True, "evict_cid": slot["cur_call_id"]}
     cg: Path = slot["cg"]
     reclaim_bytes = max(4 * MIB, int(need_mib * 0.78 * MIB))
@@ -1189,6 +1192,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
     max_reclaim_inflight = reclaim_workers * 2
     reclaim_pool = ThreadPoolExecutor(max_workers=reclaim_workers)
     api_pool = ThreadPoolExecutor(max_workers=min(16, max(4, n // 32)))
+    residency = ResidencyWriter()
     stat_pool = ThreadPoolExecutor(max_workers=1)
     stat_fut: Future | None = None
     stat_bg_cursor = 0
@@ -1700,7 +1704,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             except Exception:
                                 pass
                         s["mux"].close()
-                        set_slot_cg(s, "memory.low", "0")
+                        residency.set(s, "memory.low", "0")
 
             # (4) Periodic virtio-vsock DIAG (4 Hz / 0.25s matching legacy lean_host_monitor cadence -> live v1.6.3 forecasts!)
             watchdog.beat("diag")
@@ -1878,7 +1882,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     shmem_mib = estimate_slot_shmem_mib(cs)
 
                     if s["paused"]:
-                        set_slot_cg(s, "memory.low", "0")
+                        residency.set(s, "memory.low", "0")
                         continue
 
                     if s["state"] == "ACTIVE":
@@ -1886,15 +1890,15 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             low_val = min(2560 * MIB, int(0.75 * eff_high_budget / len(hiprio_running))) if s["priority"] == 0 else 0
                         else:
                             low_val = min(2048 * MIB, int(0.70 * eff_high_budget / max(1, len(active_now))))
-                        set_slot_cg(s, "memory.low", str(low_val))
-                        set_slot_cg(s, "memory.zswap.max", "max")
+                        residency.set(s, "memory.low", str(low_val))
+                        residency.set(s, "memory.zswap.max", "max")
                     elif s["state"] == "WAIT":
                         s["faults_last_wait"] = cs["stat"]["zswpin"] + cs["stat"]["pswpin"]
-                        set_slot_cg(s, "memory.low", "0")
+                        residency.set(s, "memory.low", "0")
                         if parent_ratio_high > 0.88 and (now - s["wait_since"]) >= 4.0:
-                            set_slot_cg(s, "memory.zswap.max", "0")
+                            residency.set(s, "memory.zswap.max", "0")
                         else:
-                            set_slot_cg(s, "memory.zswap.max", "max")
+                            residency.set(s, "memory.zswap.max", "max")
 
                         if s["wait_passes_cid"] != s["cur_call_id"]:
                             s["wait_passes_cid"] = s["cur_call_id"]
@@ -2121,6 +2125,7 @@ def run_unified_daemon(args: argparse.Namespace) -> dict[str, Any]:
         watchdog.stop()
         reclaim_pool.shutdown(wait=False)
         api_pool.shutdown(wait=False)
+        residency.close()
         stat_pool.shutdown(wait=False)
         if numa_audit_pool is not None:
             numa_audit_pool.shutdown(wait=False)

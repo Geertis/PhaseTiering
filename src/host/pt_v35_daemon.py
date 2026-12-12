@@ -41,6 +41,7 @@ V35_DIR = Path(os.environ.get("PHASETIERING_V35_OUT", str(REPO_ROOT / "results" 
 if str(HOST_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(HOST_SRC_DIR))
 
+from residency_io import ResidencyWriter  # noqa: E402
 from pt_v34_shared_predictor import (  # noqa: E402
     DEFAULT_CACHE,
     DEFAULT_FREEZE,
@@ -90,18 +91,15 @@ from pt_v34_daemon import (  # noqa: E402
     has_pending_refault_batches,
     libc,
     paging_delta,
-    pause_slot,
+    pause_slot_worker,
     read_cg_summary,
     read_host_snapshot,
     read_parent_fast_stats,
     read_slot_fast_stats,
     read_slot_mem_stat_batch,
     read_slot_paging,
-    resume_slot,
-    set_slot_cg,
+    resume_slot_worker,
     sh,
-    submit_pause_async,
-    submit_resume_async,
     sync_mux_events,
     update_refault_protect_on_end,
     vmm_numa_mib,
@@ -308,27 +306,103 @@ def prepare_disks_v35(work_dir: Path, specs: list[dict[str, Any]]) -> list[dict[
     return disks
 
 
-def cold_park_reclaim(slot: dict[str, Any], target_mib: float = 32.0, bypass_zswap: bool = True) -> dict[str, Any]:
+RESUME_RESERVE_S = 0.5  # One VMM API timeout.
+
+
+def run_pause_slice(proc, sock, duration: float, wake: threading.Event, started: Future,
+                    stopping: threading.Event, cid: int, used: float) -> dict:
+    """One worker owns both API calls, even if epoll never harvests the pause."""
+    try:
+        if stopping.is_set() or proc.poll() is not None:
+            started.set_result({"ok": False})
+            return {}
+        pause = pause_slot_worker(sock, proc.pid)
+    except Exception as exc:
+        started.set_exception(exc)
+        raise
+    pause.update(call_id=cid, used_s=used)
+    started.set_result(pause)
+    if not pause["ok"]:
+        return {}
+    deadline = pause["ts"] + duration
+    wake.wait(max(0.0, deadline - time.monotonic()))
+    requested = time.monotonic()
+    retries = 0
+    while proc.poll() is None:
+        try:
+            result = resume_slot_worker(sock, proc.pid, pause["method"], timeout_s=RESUME_RESERVE_S)
+        except OSError:
+            # Even socket creation can fail temporarily under host pressure.
+            result = {"ok": False}
+        if result["ok"]:
+            result.update(resume_retries=retries, resume_request_t=requested, deadline=deadline)
+            return result
+        retries += 1
+        if stopping.wait(min(1.0, retries * 0.1)):
+            break
+    return {"op": "resume", "ok": False, "ts": time.monotonic()}
+
+
+def start_pause(pool, slot, slice_s, step_s, stopping):
+    if (slot["paused"] or slot["retired"] or slot["done"] or slot["replay_finishing"]
+            or slot["api_inflight"] is not None or slot["proc"].poll() is not None):
+        return False
+    used = slot["cur_step_paused_s"]
+    # Leave time for the resume RPC before the cumulative budget runs out.
+    duration = min(slice_s, step_s - used - RESUME_RESERVE_S) if step_s > 0 else slice_s
+    if duration <= 0:
+        return False
+    wake = threading.Event()
+    started = Future()
+    slot["resume_future"] = pool.submit(
+        run_pause_slice, slot["proc"], slot["api_sock"], duration, wake, started,
+        stopping, slot["cur_call_id"], used,
+    )
+    slot["resume_wake"] = wake
+    slot["api_pending_op"] = "pause"
+    slot["api_inflight"] = started
+    return True
+
+
+def resume_early(slot):
+    wake = slot.get("resume_wake")
+    if wake is None or wake.is_set() or slot["resume_future"].done():
+        return False
+    wake.set()
+    return True
+
+
+def harvest_slice(slot, now, batch_start):
+    # Both results can already be ready after a long stall. Consume in order
+    # before processing new guest events or selecting reclaim victims.
+    if slot["api_pending_op"] == "pause":
+        if harvest_api_result(slot, now, batch_start_t=batch_start):
+            slot["api_inflight"] = slot["resume_future"]
+            slot["api_pending_op"] = "resume"
+    if slot["api_pending_op"] == "resume" and slot["api_inflight"].done():
+        harvest_api_result(slot, now, batch_start_t=batch_start)
+
+
+def submit_cold_park(pool, writer, slot, target_mib, bypass_zswap):
+    writer.set(slot, "memory.low", "0")
+    ready = writer.set(slot, "memory.zswap.max", "0" if bypass_zswap else "max")
+    return pool.submit(cold_park_reclaim, slot, target_mib, ready)
+
+
+def cold_park_reclaim(slot: dict[str, Any], target_mib: float, ready: Future | None) -> dict[str, Any]:
     """Deep Host reclaim for COLD-PARKED state (aborts immediately if slot wakes to ACTIVE)."""
+    if ready is not None:
+        ready.result()  # Only the reclaim worker waits for residency changes.
     if slot.get("done") or slot.get("retired") or slot.get("replay_finishing"):
         return {"cold_park": True, "aborted": True, "after_cur_mib": 0.0, "req_mib": 0.0}
-    if slot.get("state") == "ACTIVE" and not slot.get("paused"):
+    if slot.get("state") == "ACTIVE":
         return {"cold_park": True, "aborted_active": True, "after_cur_mib": 0.0, "req_mib": 0.0}
     cg: Path = slot["cg"]
-    try:
-        (cg / "memory.low").write_text("0")
-        (cg / "memory.zswap.max").write_text("0" if bypass_zswap else "max")
-        cache = slot.get("_cg_cache")
-        if isinstance(cache, dict):
-            cache.pop("memory.low", None)
-            cache.pop("memory.zswap.max", None)
-    except OSError:
-        pass
     reclaimed_req = 0.0
     for _ in range(4):
         if slot.get("done") or slot.get("retired") or slot.get("replay_finishing"):
             break
-        if slot.get("state") == "ACTIVE" and not slot.get("paused"):
+        if slot.get("state") == "ACTIVE":
             break
         cs = read_slot_fast_stats(cg, read_stat=False)
         cur_mib = cs["current_bytes"] / MIB
@@ -438,7 +512,9 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
     slots: list[dict[str, Any]] = []
     max_reclaim_inflight = reclaim_workers * 2
     reclaim_pool = ThreadPoolExecutor(max_workers=reclaim_workers)
-    api_pool = ThreadPoolExecutor(max_workers=min(16, max(4, n // 32)))
+    api_pool = None
+    stopping = threading.Event()
+    residency = ResidencyWriter()
     stat_pool = ThreadPoolExecutor(max_workers=1)
     stat_fut: Future | None = None
     stat_bg_cursor = 0
@@ -505,6 +581,8 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
         pause_cooldown_s = 0.50 if n <= 32 else 10.0
         _max_p_arg = int(getattr(args, "max_paused_vms", 0))
         max_paused_vms = _max_p_arg if _max_p_arg > 0 else (n if n <= 32 else max(8, min(64, admission.max_active_vms // 2)))
+
+        api_pool = ThreadPoolExecutor(max_workers=min(n, max_paused_vms), thread_name_prefix="pause")
 
         b_max_lbl = f"{pool_mib}M" if pool_mib > 0 else "max"
         b_high_lbl = f"{high_mib}M" if high_mib > 0 else "max"
@@ -693,7 +771,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         bypass = (pre_ratio >= 0.65) or (remaining_waves >= 8 and not pre_pressure["swap_tight"])
                         tgt = args.cold_park_target_mib if bypass else 64.0
                         s["state"] = "COLD_PARKED"
-                        fut = reclaim_pool.submit(cold_park_reclaim, s, tgt, bypass)
+                        fut = submit_cold_park(reclaim_pool, residency, s, tgt, bypass)
                         reclaim_inflight[s["lane"]] = fut
                         wave_futs.append(fut)
                     else:
@@ -818,7 +896,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             for s in slots:
                 if s["api_inflight"] is not None:
                     if s["api_inflight"].done():
-                        harvest_api_result(s, now, batch_start_t=t_batch_start)
+                        harvest_slice(s, now, t_batch_start)
                     else:
                         api_inflight_cnt += 1
             if stat_fut is not None and stat_fut.done():
@@ -848,7 +926,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             if ev_type == "START":
                                 if s["state"] == "COLD_PARKED":
                                     s["parked_wake_count"] += 1
-                                set_slot_cg(s, "memory.zswap.max", "max")
+                                residency.set(s, "memory.zswap.max", "max")
                                 s["cur_call_id"] = cid
                                 s["cur_step_paused_s"] = 0.0
                                 s["state"] = "ACTIVE"
@@ -920,7 +998,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             s["cg_oom_kill"] = max(s["cg_oom_kill"], cg_oom)
                             s["replay_finishing"] = True
                             if s["paused"]:
-                                submit_resume_async(api_pool, s)
+                                resume_early(s)
                             s["paging_at_done"] = dict(s["_async_stat"])
                             s["awaiting_result"] = True
                             s["mux"].send_cmd(b"READFILE /mnt/workload/out/result.json\n")
@@ -972,16 +1050,18 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         s["mux"].close()
 
             if hiprio_just_started and parent_ratio_high >= 0.80:
-                cur_paused_n = sum(1 for x in slots if x["paused"] or x.get("api_pending_op") == "pause")
+                cur_paused_n = sum(1 for x in slots if not x["retired"] and (x["paused"] or x.get("api_pending_op") == "pause"))
                 paused_hp = 0
                 for v in slots:
                     if paused_hp >= 16 or (cur_paused_n + paused_hp) >= max_paused_vms:
                         break
                     if not v["retired"] and not v["done"] and not v["replay_finishing"] and v["state"] == "ACTIVE" and not v["paused"] and v["priority"] > 0:
-                        if max_step_pause_s > 0.0 and v["cur_step_paused_s"] >= max_step_pause_s:
+                        if max_step_pause_s > 0.0 and v["cur_step_paused_s"] + RESUME_RESERVE_S >= max_step_pause_s:
                             pause_budget_skips += 1
                             continue
-                        if submit_pause_async(api_pool, v):
+                        if (now - v["last_resume_t"]) < pause_cooldown_s:
+                            continue
+                        if start_pause(api_pool, v, max_pause_slice_s, max_step_pause_s, stopping):
                             paused_hp += 1
 
             if not hiprio_just_started and (now - last_control_tick_t) < tick_interval:
@@ -994,7 +1074,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             watchdog.beat("retire")
             for s in slots:
                 if s["replay_finishing"] and s["paused"]:
-                    submit_resume_async(api_pool, s)
+                    resume_early(s)
                 if not s["done"] and s["proc"].poll() is not None:
                     s["done"] = True
                     s["done_offset_s"] = round(elapsed, 3)
@@ -1022,7 +1102,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                             except Exception:
                                 pass
                         s["mux"].close()
-                        set_slot_cg(s, "memory.low", "0")
+                        residency.set(s, "memory.low", "0")
 
             # (4) Periodic virtio-vsock DIAG (skip COLD_PARKED VMs so we don't wake their agent pages!)
             watchdog.beat("diag")
@@ -1112,7 +1192,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     s = slots[next_release_idx]
                     s["released"] = True
                     s["cur_step_paused_s"] = 0.0
-                    set_slot_cg(s, "memory.zswap.max", "max")
+                    residency.set(s, "memory.zswap.max", "max")
                     s["state"] = "ACTIVE"
                     s["paging_at_release"] = dict(s["_async_stat"])
                     s["mux"].send_cmd(b"RUN /mnt/workload/tmp/replay_v34.sh\n")
@@ -1196,7 +1276,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
             peak_active_running = max(peak_active_running, len(active_running))
             peak_active_total = max(peak_active_total, len(active_running) + sum(1 for s in paused_slots if s["state"] == "ACTIVE"))
             peak_paused_vms = max(peak_paused_vms, len(paused_slots))
-            pending_pause_cnt = sum(1 for s in live_slots if s.get("api_pending_op") == "pause")
+            reserved_pauses = sum(1 for s in slots if not s["retired"] and (s["paused"] or s["api_pending_op"] == "pause"))
 
             if in_congestion or parent_ratio_high >= 0.85:
                 min_active_prio = min((s["priority"] for s in active_running), default=99)
@@ -1219,16 +1299,19 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         w["last_evict_t"] = now
                         w["donation_count"] += 1
                         wait_donations_total += 1
-                        reclaim_inflight[w["lane"]] = reclaim_pool.submit(
-                            cold_park_reclaim if is_three_state else emergency_reclaim_slot,
-                            w,
-                            args.cold_park_target_mib if is_three_state else max(64.0, estimate_slot_shmem_mib(cs_w) - 64.0),
-                        )
+                        if is_three_state:
+                            reclaim_inflight[w["lane"]] = submit_cold_park(
+                                reclaim_pool, residency, w, args.cold_park_target_mib, True
+                            )
+                        else:
+                            reclaim_inflight[w["lane"]] = reclaim_pool.submit(
+                                emergency_reclaim_slot, w, max(64.0, estimate_slot_shmem_mib(cs_w) - 64.0)
+                            )
 
                 # B2: Targeted Proportional Lossless Micro-Pause (severe pressure only,
                 # strictly bounded by max_paused_vms & per-step max_step_pause_s budget!)
                 if pressure["severe_pause_pressure"] and len(active_running) >= 2:
-                    pause_headroom = max(0, max_paused_vms - (len(paused_slots) + pending_pause_cnt))
+                    pause_headroom = max(0, max_paused_vms - reserved_pauses)
                     low_active = [s for s in active_running if s["priority"] > 0]
                     if hiprio_active and low_active:
                         victims = sorted(
@@ -1251,12 +1334,12 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     for v in victims:
                         if paused_submitted >= pause_batch_cap:
                             break
-                        if max_step_pause_s > 0.0 and v["cur_step_paused_s"] >= max_step_pause_s:
+                        if max_step_pause_s > 0.0 and v["cur_step_paused_s"] + RESUME_RESERVE_S >= max_step_pause_s:
                             pause_budget_skips += 1
                             continue
                         if (now - v["last_resume_t"]) < pause_cooldown_s:
                             continue
-                        if submit_pause_async(api_pool, v):
+                        if start_pause(api_pool, v, max_pause_slice_s, max_step_pause_s, stopping):
                             paused_submitted += 1
 
                 # B3: Drain already-paused victims while congested (bounded inflight)
@@ -1276,31 +1359,17 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                                 emergency_reclaim_slot, pslot, min(384.0, (cs_p["current_bytes"] / MIB) - 128.0)
                             )
 
-            # Unconditional deadline-safe resume: NEVER leave any VM paused past max_pause_slice_s
-            # or its per-step max_step_pause_s budget (prevents 300s CLOCK_MONOTONIC step timeouts!).
-            paused_slots = [s for s in live_slots if s["paused"]]
+            # Each worker enforces its own expiry independently of this loop.
             if paused_slots:
                 ordered_p = sorted(paused_slots, key=lambda x: x["pause_started_t"])
-                expired_p = [
-                    p for p in ordered_p
-                    if (now - p["pause_started_t"]) >= max_pause_slice_s
-                    or (max_step_pause_s > 0.0 and (p["cur_step_paused_s"] + (now - p["pause_started_t"])) >= max_step_pause_s)
-                ]
-                resumed_lanes: set[int] = set()
-                for pslot in expired_p:
-                    if submit_resume_async(api_pool, pslot):
-                        resumed_lanes.add(pslot["lane"])
-
                 # When pressure clears, also smoothly resume remaining paused VMs
                 if not pressure["severe_pause_pressure"] and parent_ratio_high < 0.85 and not (hiprio_active and parent_ratio_high >= 0.80):
                     resume_budget = 1 if n <= 32 else max(1, min(16, max(1, active_cap_now - len(active_running))))
                     resumed = 0
                     for pslot in ordered_p:
-                        if pslot["lane"] in resumed_lanes:
-                            continue
                         if resumed >= resume_budget:
                             break
-                        if submit_resume_async(api_pool, pslot):
+                        if resume_early(pslot):
                             resumed += 1
 
             # (7) Three-State vs Two-State Per-Slot Residency Controller (cached cgroup writes + bounded reclaim)
@@ -1318,8 +1387,8 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 cur_mib = cs["current_bytes"] / MIB
                 shmem_mib = estimate_slot_shmem_mib(cs)
 
-                if s["paused"]:
-                    set_slot_cg(s, "memory.low", "0")
+                if s["paused"] and not s["resume_future"].done():
+                    residency.set(s, "memory.low", "0")
                     continue
 
                 if s["state"] == "ACTIVE":
@@ -1327,13 +1396,13 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         low_val = min(2560 * MIB, int(0.75 * eff_high_budget / len(hiprio_running))) if s["priority"] == 0 else 0
                     else:
                         low_val = min(2048 * MIB, int(0.70 * eff_high_budget / max(1, len(active_now))))
-                    set_slot_cg(s, "memory.low", str(low_val))
-                    set_slot_cg(s, "memory.zswap.max", "max")
+                    residency.set(s, "memory.low", str(low_val))
+                    residency.set(s, "memory.zswap.max", "max")
                     continue
 
                 wait_age = now - s["wait_since"]
                 s["faults_last_wait"] = cs["stat"]["zswpin"] + cs["stat"]["pswpin"]
-                set_slot_cg(s, "memory.low", "0")
+                residency.set(s, "memory.low", "0")
 
                 # THREE-STATE TRANSITION: WARM_WAIT -> COLD_PARKED after adaptive T_park!
                 if is_three_state and s["released"] and wait_age >= t_park_now:
@@ -1343,7 +1412,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     # Bypass zswap -> SSD only when pool/host DRAM or zswap is actually pressured
                     bypass_zswap = (parent_ratio_high >= 0.75) or (parent_zswap_ratio >= 0.80)
                     target_mib = args.cold_park_target_mib if bypass_zswap else 64.0
-                    set_slot_cg(s, "memory.zswap.max", "0" if (bypass_zswap and not pressure["swap_critical"]) else "max")
+                    residency.set(s, "memory.zswap.max", "0" if (bypass_zswap and not pressure["swap_critical"]) else "max")
                     # Respect swap & IO PSI headroom: never flood swap I/O when DRAM is calm or swap is critical
                     need_deep_reclaim = (
                         (parent_ratio_high >= 0.65)
@@ -1360,9 +1429,9 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
 
                 # WARM_WAIT (v3.2 semantic MADV_PAGEOUT keeping Tier-4 hot set)
                 if parent_ratio_high > 0.88 and wait_age >= 4.0 and not pressure["swap_critical"]:
-                    set_slot_cg(s, "memory.zswap.max", "0")
+                    residency.set(s, "memory.zswap.max", "0")
                 else:
-                    set_slot_cg(s, "memory.zswap.max", "max")
+                    residency.set(s, "memory.zswap.max", "max")
 
                 if s["wait_passes_cid"] != s["cur_call_id"]:
                     s["wait_passes_cid"] = s["cur_call_id"]
@@ -1399,13 +1468,12 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                         break
                     s_cand["last_cold_park_t"] = now
                     s_cand["last_evict_t"] = now
-                    reclaim_inflight[s_cand["lane"]] = reclaim_pool.submit(
-                        cold_park_reclaim, s_cand, tgt_m, byp
+                    reclaim_inflight[s_cand["lane"]] = submit_cold_park(
+                        reclaim_pool, residency, s_cand, tgt_m, byp
                     )
 
             tick_work_ms = (time.monotonic() - t_tick_work_start) * 1000.0
-            if len(tick_ms_samples) < 8192:
-                tick_ms_samples.append(tick_work_ms)
+            tick_ms_samples.append(tick_work_ms)
 
             # (8) Non-blocking Telemetry & Optional Background NUMA N2 audit
             if now - last_log_t >= 2.0:
@@ -1455,6 +1523,7 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                     "n_queued": n_queued,
                     "reclaim_inflight": len(reclaim_inflight),
                     "api_inflight": api_inflight_cnt,
+                    "residency_io": residency.stats(),
                     "tick_ms": round(tick_work_ms, 2),
                     "bottleneck": pressure["dominant_bottleneck"],
                 })
@@ -1604,12 +1673,14 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
                 "blocked_ticks": admission.blocked_ticks,
                 "block_reasons": admission.block_reasons,
             },
+            "residency_io": residency.stats(),
             "pause_governance": {
                 "max_paused_vms": max_paused_vms,
                 "max_pause_slice_s": max_pause_slice_s,
                 "max_step_pause_s": max_step_pause_s,
                 "pause_cooldown_s": pause_cooldown_s,
                 "pause_budget_skips": pause_budget_skips,
+                "resume_reserve_s": RESUME_RESERVE_S,
             },
             "mean_trace_e2e_s": round(statistics.mean(e2es), 3) if e2es else None,
             "p95_trace_e2e_s": e2e_p95,
@@ -1664,7 +1735,12 @@ def run_v35_daemon(args: argparse.Namespace) -> dict[str, Any]:
     finally:
         watchdog.stop()
         reclaim_pool.shutdown(wait=False)
-        api_pool.shutdown(wait=False)
+        stopping.set()
+        for slot in slots:
+            resume_early(slot)
+        if api_pool is not None:
+            api_pool.shutdown(wait=True)
+        residency.close()
         stat_pool.shutdown(wait=False)
         if numa_audit_pool is not None:
             numa_audit_pool.shutdown(wait=False)
@@ -1736,8 +1812,8 @@ def main() -> int:
     p.add_argument("--max-active-vms", type=int, default=0, help="Max concurrent unpaused ACTIVE VMs (0=auto from VM CPUs)")
     p.add_argument("--min-active-vms", type=int, default=0, help="AIMD floor for concurrent ACTIVE VMs (0=auto: 25%% of max on large hosts)")
     p.add_argument("--max-paused-vms", type=int, default=0, help="Max simultaneously paused VMs (0=auto: <=64 on large hosts)")
-    p.add_argument("--max-pause-slice-s", type=float, default=0.0, help="Hard per-slice pause cap seconds before unconditional resume (0=auto: 2s/3s)")
-    p.add_argument("--max-step-pause-s", type=float, default=30.0, help="Hard cumulative per-step pause budget seconds (0=unlimited)")
+    p.add_argument("--max-pause-slice-s", type=float, default=0.0, help="Seconds before worker requests resume (0=auto: 2s/3s)")
+    p.add_argument("--max-step-pause-s", type=float, default=30.0, help="Cumulative per-step pause budget seconds (0=unlimited)")
     p.add_argument("--release-batch-cap", type=int, default=0, help="Max VMs released per control tick (0=auto)")
     p.add_argument("--no-admission-control", action="store_true", help="Disable closed-loop release admission control")
     p.add_argument("--host-mem-warn-mib", type=float, default=0.0, help="Host MemAvailable warn threshold MiB (0=auto)")
