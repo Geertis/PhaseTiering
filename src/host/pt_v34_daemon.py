@@ -272,11 +272,16 @@ def read_slot_paging(cg: Path) -> dict[str, int]:
 def read_slot_mem_stat_batch(lane_cgs: list[tuple[int, Path]]) -> dict[int, dict[str, int]]:
     """Background 1-worker helper: refresh memory.stat off the main epoll thread."""
     out: dict[int, dict[str, int]] = {}
-    keys = ("shmem", "zswpout", "zswpin", "zswpwb", "pswpout", "pswpin")
+    keys = ("shmem", "zswpout", "zswpin", "zswpwb", "pswpout", "pswpin",
+            "pgmajfault", "workingset_refault_anon", "workingset_refault_file", "pgscan", "pgsteal")
     for lane, cg in lane_cgs:
         raw = read_kv(cg / "memory.stat")
         if raw:
             out[lane] = {k: raw.get(k, 0) for k in keys}
+            try:
+                out[lane]["memory.low"] = int((cg / "memory.low").read_text())
+            except (ValueError, OSError):
+                pass
     return out
 
 
@@ -364,21 +369,24 @@ def vmm_numa_mib(pid: int) -> dict[str, float]:
     return {k: round(v / MIB, 2) for k, v in sorted(out.items())}
 
 
-def vm_is_running(sock_path: Path, timeout_s: float) -> bool:
-    """Disambiguate a lost resume reply or a SIGSTOP-only pause."""
+def vm_get(sock_path: Path, endpoint: str, timeout_s: float) -> dict:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout_s)
             sock.connect(str(sock_path))
-            sock.sendall(b"GET /api/v1/vm.info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            sock.sendall(f"GET /api/v1/{endpoint} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
             with http.client.HTTPResponse(sock) as response:
                 response.begin()
                 if response.status != 200:
-                    return False
+                    return {}
                 info = json.loads(response.read())
-                return isinstance(info, dict) and info.get("state") == "Running"
+                return info if isinstance(info, dict) else {}
     except (OSError, ValueError, http.client.HTTPException):
-        return False
+        return {}
+
+
+def vm_is_running(sock_path: Path, timeout_s: float) -> bool:
+    return vm_get(sock_path, "vm.info", timeout_s).get("state") == "Running"
 
 
 def ch_api_put(sock_path: Path, endpoint: str, timeout_s: float = 1.0) -> tuple[int, float]:
@@ -699,17 +707,23 @@ class VsockMuxClient:
                 return False
         return True
 
-    def read_messages(self) -> list[tuple]:
-        """Drain non-blocking socket and return all complete framed messages."""
+    def read_messages(self, max_messages: int | None = None) -> list[tuple]:
+        """With a budget, parse buffered frames first and read at most one chunk."""
         if self.sock is None or self.closed:
             return []
         while True:
+            if max_messages and self.binary_state is None and b"\n" in self.rx:
+                break
+            if max_messages and self.binary_state and len(self.rx) >= self.binary_state[2]:
+                break
             try:
                 chunk = self.sock.recv(65536)
                 if not chunk:
                     self.closed = True
                     break
                 self.rx.extend(chunk)
+                if max_messages is not None:
+                    break  # Parse buffered frames before reading EOF.
             except BlockingIOError:
                 break
             except OSError:
@@ -717,7 +731,7 @@ class VsockMuxClient:
                 break
 
         msgs: list[tuple] = []
-        while True:
+        while max_messages is None or len(msgs) < max_messages:
             if self.binary_state is not None:
                 kind, meta, need = self.binary_state
                 if len(self.rx) < need:
@@ -788,7 +802,7 @@ class VsockMuxClient:
             self.sock = None
 
 
-def build_replay_script(case: dict[str, Any]) -> str:
+def build_replay_script(case: dict[str, Any], *, phase_ack_timeout_s: int = 8) -> str:
     use_testbed = 1 if case.get("tool_environment_override") == "image-testbed" else 0
     has_trace = (Path(case["trace"]) / "trace.jsonl").exists()
     trace_arg = "--trace /tmp/trace.jsonl" if has_trace else ""
@@ -811,7 +825,7 @@ if [[ {use_testbed} == 1 && -x /mnt/workload/opt/conda/envs/testbed/bin/python ]
 fi
 echo $$ > /sys/fs/cgroup/agent-workload/cgroup.procs
 chroot /mnt/workload /usr/bin/env ${{oci_env[@]+"${{oci_env[@]}}"}} \\
-  PATH="$tool_path" REPLAY_SEARCH_BACKEND=ripgrep HOME=/root LANG=C.UTF-8 LC_ALL=C.UTF-8 PHASE_ACK_TIMEOUT_S=8 \\
+  PATH="$tool_path" REPLAY_SEARCH_BACKEND=ripgrep HOME=/root LANG=C.UTF-8 LC_ALL=C.UTF-8 PHASE_ACK_TIMEOUT_S={phase_ack_timeout_s} \\
   "$driver_python" /tmp/replay_agentcgroup.py /tmp/tool_calls.json \\
   ${{workdir_args[@]+"${{workdir_args[@]}}"}} --output /out/result.json \\
   --cgroup /sys/fs/cgroup/agent-workload --join-cgroup \\

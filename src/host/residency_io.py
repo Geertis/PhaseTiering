@@ -14,10 +14,11 @@ class ResidencyWriter:
         self._queued_at: dict[Path, float] = {}
         self._desired: dict[Path, dict[str, str]] = {}
         self._writes = self._errors = self._peak = 0
-        self._slowest = 0.0
+        self._slowest = self._max_submit = self._max_queue = 0.0
 
     def set(self, slot: dict, name: str, value: str) -> Future | None:
         """At most one job per VM. The cache tracks successful writes only."""
+        started = time.monotonic()
         cg = slot["cg"]
         cache = slot["_cg_cache"]
         with self._lock:
@@ -27,14 +28,17 @@ class ResidencyWriter:
                 return self._pending[cg]
             if cache.get(name) == value:
                 return None
-            self._queued_at[cg] = time.monotonic()
             self._desired[cg] = {name: value}
             job = self._pool.submit(self._flush, cg, cache)
+            self._queued_at[cg] = time.monotonic()
+            self._max_submit = max(self._max_submit, self._queued_at[cg] - started)
             self._pending[cg] = job
             self._peak = max(self._peak, len(self._pending))
             return job
 
     def _flush(self, cg: Path, cache: dict[str, str]) -> None:
+        with self._lock:
+            self._max_queue = max(self._max_queue, time.monotonic() - self._queued_at[cg])
         while True:
             with self._lock:
                 desired = self._desired[cg]
@@ -66,6 +70,8 @@ class ResidencyWriter:
             return dict(oldest_pending_ms=round((now - oldest) * 1000, 2),
                         pending=len(self._pending), peak_pending=self._peak,
                         writes=self._writes, errors=self._errors,
+                        max_submit_ms=round(1000 * self._max_submit, 2),
+                        max_queue_ms=round(1000 * self._max_queue, 2),
                         max_write_ms=round(1000 * self._slowest, 2))
 
     def close(self) -> None:

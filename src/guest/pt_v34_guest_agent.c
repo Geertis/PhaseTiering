@@ -7,10 +7,12 @@
  *
  * Multiplexed RPC + Push protocol over ONE persistent virtio-vsock stream:
  *   Guest -> Host push:
+ *     - EV READY <call_id> <mono_ns> (gated re-entry, ACK held until GRANT)
  *     - EV START <call_id> <mono_ns>\n
  *     - EV END <call_id> <mono_ns>\n
  *     - DONE <rc> <wall_ms> <guest_oom_kill> <cg_oom_kill>\n
  *   Host -> Guest RPC (serialized in-order over the same stream):
+ *     - GATE before RUN -> EV GATED 0 <mono_ns>, GRANT <call_id> -> EV START
  *     - PING                         -> PONG <mono_ns>\n
  *     - SCAN <mode> <max_pages>      -> HINTS <n_ranges> <pages> <t0> <t1> <t23> <t4> <us>\n + binary ranges
  *     - DIAG                         -> DIAG <mono_ns> <guest_oom> <cg_oom> <wl_mem_b> <wl_cpu_us> <wl_anon_b> <wl_file_b> <wl_pids>\n
@@ -642,11 +644,13 @@ int main(int argc, char **argv) {
     char cmd_buf[2048];
     size_t cmd_len = 0;
     uint64_t last_active_sample_ns = 0;
+    int gated = 0, pending = -1;
+    const char *ack = "{\"preferred_node\":0}\n";
 
     for (;;) {
         check_run_child();
 
-        struct pollfd pfds[4];
+        struct pollfd pfds[5];
         int idx_unix = -1, idx_vsock = -1, idx_tcp = -1, idx_host = -1;
         int nfds = 0;
         idx_unix = nfds; pfds[nfds].fd = unix_fd; pfds[nfds].events = POLLIN; nfds++;
@@ -660,25 +664,43 @@ int main(int argc, char **argv) {
             idx_host = nfds; pfds[nfds].fd = g_host_fd; pfds[nfds].events = POLLIN; nfds++;
         }
 
+        int idx_pending = -1;
+        if (pending >= 0) {
+            idx_pending = nfds;
+            pfds[nfds].fd = pending; pfds[nfds].events = POLLRDHUP; nfds++;
+        }
         int pr = poll(pfds, (nfds_t)nfds, 50);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;
         }
 
+        // Never block the vsock control channel while a tool waits for a permit.
+        if (pending >= 0 && (g_host_fd < 0 || pfds[idx_pending].revents)) {
+            // A legacy client may time out and proceed without its ACK.
+            (void)send_all(pending, ack, strlen(ack));
+            close(pending);
+            pending = -1;
+            gated = 0;
+            g_in_active = 1;
+            notify_host_event("BYPASS", g_call_id);
+            notify_host_event("START", g_call_id);
+        }
         if (idx_unix >= 0 && (pfds[idx_unix].revents & POLLIN)) {
             int cfd = accept(unix_fd, NULL, NULL);
             if (cfd >= 0) {
                 char req[4096];
                 ssize_t n = read(cfd, req, sizeof(req) - 1);
-                const char *ack = "{\"preferred_node\":0}\n";
-                ssize_t _w = write(cfd, ack, strlen(ack));
-                (void)_w;
-                close(cfd);
-                if (n > 0) {
-                    req[n] = '\0';
-                    if (strstr(req, "\"event\": \"start\"") || strstr(req, "\"event\":\"start\"")) {
-                        g_call_id++;
+                req[n > 0 ? n : 0] = 0;
+                int start = strstr(req, "\"event\": \"start\"") || strstr(req, "\"event\":\"start\"");
+                if (start) g_call_id++;
+                if (start && gated && g_call_id > 1 && g_host_fd >= 0 && pending < 0) {
+                    pending = cfd;
+                    notify_host_event("READY", g_call_id);
+                } else {
+                    (void)send_all(cfd, ack, strlen(ack));
+                    close(cfd);
+                    if (start) {
                         g_in_active = 1;
                         notify_host_event("START", g_call_id);
                         last_active_sample_ns = mono_ns() - 100000000ULL;
@@ -728,6 +750,19 @@ int main(int argc, char **argv) {
                     unsigned int maxp = 0;
                     if (sscanf(cmd_buf, "%31s %511s %u", cmd, arg1, &maxp) == 3 && strcmp(cmd, "SCAN") == 0) {
                         handle_scan_cmd(g_host_fd, arg1, maxp);
+                    } else if (strcmp(cmd_buf, "GATE") == 0) {
+                        gated = 1;
+                        notify_host_event("GATED", 0);
+                    } else if (sscanf(cmd_buf, "GRANT %u", &maxp) == 1 && pending >= 0 && maxp == g_call_id) {
+                        if (send_all(pending, ack, strlen(ack)) < 0) {
+                            gated = 0;
+                            notify_host_event("BYPASS", g_call_id);
+                        }
+                        close(pending);
+                        pending = -1;
+                        g_in_active = 1;
+                        notify_host_event("START", g_call_id);
+                        last_active_sample_ns = mono_ns() - 100000000ULL;
                     } else if (strncmp(cmd_buf, "PING", 4) == 0) {
                         char pong[64];
                         int pn = snprintf(pong, sizeof(pong), "PONG %llu\n", (unsigned long long)mono_ns());

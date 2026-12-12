@@ -654,11 +654,13 @@ class ControllerWatchdog:
         report_cooldown_s: float = 30.0,
         check_interval_s: float = 2.0,
         stream: Any = None,
+        journal=None,
     ) -> None:
         self.stall_warn_s = max(0.5, float(stall_warn_s))
         self.report_cooldown_s = max(1.0, float(report_cooldown_s))
         self.check_interval_s = max(0.1, min(float(check_interval_s), self.stall_warn_s / 2.0))
         self._stream = stream
+        self.journal = journal
 
         self._main_tid = threading.get_ident()
         self._main_ktid = threading.get_native_id() if hasattr(threading, "get_native_id") else os.getpid()
@@ -737,6 +739,8 @@ class ControllerWatchdog:
             "io_psi_full_avg10": round(snap["io_psi"]["full_avg10"], 2),
             "cpu_psi_some_avg10": round(snap["cpu_psi"]["some_avg10"], 2),
         }
+        if self.journal:
+            self.journal.emit("watchdog", stack=stack_lines, **rec)
         if len(self.stall_events) < 100:
             self.stall_events.append(rec)
 
